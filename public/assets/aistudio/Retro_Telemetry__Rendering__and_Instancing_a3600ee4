@@ -1,0 +1,1341 @@
+﻿Real-World Systems Architecture and Code Reference for the State of Machina Stack
+Building a live telecomms handler for Snake, Pong, and Kirby Dances over a memory-mapped Ventrilo audio bus—while simultaneously supporting flicker-free virtual-DOM CLI screens, Doom-style depth-locked moving horizon skyboxes, Mario 64–inspired recursive portal instances, and Guild Wars / Diablo II cross-map faction instancing—requires four tightly coupled subsystems governed by strict latency, rendering, and state-consistency invariants1. Arithmetic packet-budget modeling demonstrates why classic 1200 bps Bell 202 audio modems cannot keep up with a 60 Hz (16.67 ms) emulator frame clock (requiring 86.67–186.67 ms per packet), forcing real-time game telemetry onto a 48,000 Hz locked 4-FSK continuous-phase modem (4800–9600 bps) paired with client-side prediction for Pong and CRC-16 framing to absorb console-to-PC clock drift3. On the presentation and world layers, terminal screens eliminate flicker via double-buffered cell diffing wrapped in DEC Mode 2026 synchronized output or React + Ink's Yoga-backed reconciler5, 3D portal views pair Eric Lengyel's oblique near-plane clipping with a hard maxBounces = 12 cap to prevent exponential render-pass blowups2, and cross-map instance transfers combine deterministic 31-bit map seeds, monotonic fencing tokens, and a directed pairwise relation matrix to govern same-team matching, neutral non-aggro, and Diablo II's asymmetric neutral-aggro state without split-brain duplication9.
+Two evidentiary caveats bound these implementations. First, although Ventrilo natively supports multi-server connections and listen-only Phantom nodes1, no independent public benchmark measures raw 4-FSK or 16-QAM bit-error rates through Ventrilo's proprietary server mixer; the modulation parameters below therefore draw from Opus RFC 6716 specifications14, practitioner VoIP AFSK codec evaluations (which report that predictive speech coders degrade FSK tones compared to uncompressed PCM, G.722, or fullband music-mode Opus)16, and additive white Gaussian noise (AWGN) simulation3. Second, ArenaNet's Guild Wars 1 server codebase is closed-source, so the instancing architecture below synthesizes lead architect Patrick Wyatt's published design interviews alongside documented game-rule mechanics18. Every code module below is structured for direct integration into the memory-mapped bus and the kirbyRepo targets (PortalCanvas.tsx, Overworld3DStage.tsx, SporeNetworkSim.tsx, and multiplayerEngine.ts)2.
+1. Acoustic Telecomms Handler for Snake, Pong, and Kirby Dances
+Treating C:\ as an ephemeral state machine rather than persistent disk storage hinges on a Single-Producer Single-Consumer (SPSC) memory-mapped ring buffer connecting the emulator's Lua scripting layer to a zero-allocation Python audio daemon1. Once the operating system maps the shared memory region into both processes' virtual address spaces, RAM deltas transfer directly in user space without kernel socket copies or disk flushes24, feeding a locked virtual audio cable bridged across Ventrilo's dual-server topology1.
+  
+
+Latency, Codec, and Baud-Rate Engineering Constraints
+Three physical invariants determine whether an audio-band telecomms handler can sustain real-time game telemetry without buffer queue buildup or carrier corruption1. First, VB-Audio Virtual Cable relies on three internal buffers (input, internal sample-rate buffer, and output) to maintain stream continuity, and its reference manual specifies that required pipe capacity scales whenever the internal sample rate differs from the I/O pin rate28:
+  
+
+Locking both pins and the driver's internal clock to 48,000 Hz eliminates resampling overhead and phase drift1. At 48,000 Hz, a 256-sample block produces a 16.00 ms 3-buffer pipe (0.96 VBlank frames at 60 Hz), whereas a 512-sample block produces 32.00 ms (1.92 VBlank frames)—the hard upper threshold before telemetry trails two full frames behind the console3.
+Second, voice codecs introduce an acoustic modem trap. Narrowband speech codecs such as Speex, GSM 06.10, and SILK rely on linear-predictive vocoding tuned for human vocal formants, stripping upper frequencies and distorting tone phase1. Opus (IETF RFC 6716) spans 6–510 kbps and 8–48 kHz with algorithmic delay as low as 5 ms14, but it hybridizes predictive SILK with MDCT-based CELT14. Practitioner VoIP evaluations report that G.722 (64 kbps, 7 kHz passband) performs reliably for mixed voice and AFSK signals17, while higher-baud carriers on Ventrilo Server B should use uncompressed PCM or fullband high-bitrate Opus constrained to music/CELT coding so upper tones survive intact1.
+Third, packet transmission time and asynchronous clock drift dictate the modulation layer. Even minimal binary frames overrun classic 1200 bps Bell 202 links at 60 Hz3. Simultaneously, an NTSC SNES PPU clocks at 60.0988 Hz (+5.93 frames/min drift vs. 60.00 Hz), an NTSC N64 clocks at 59.94 Hz (-3.60 frames/min), and PC audio quartz oscillators drift up to ±50 ppm (8,640 samples/hr, or 180.0 ms/hr)3. Because transmitter and receiver clocks inevitably walk apart, the physical layer must pair continuous-phase FSK (CPFSK) with a per-packet sync preamble and non-coherent quadrature (I/Q) matched-filter demodulation rather than assuming persistent phase lock3.
+  
+
+In the budget table below, the baseline column reflects compact 8-byte binary framing (2-byte preamble, 2-byte sync, 1-byte combined type/sequence, 1-byte length, and 2-byte CRC-16)3. Expanding the header to 9 bytes so msg_type and seq occupy separate bytes (as implemented in Code 1B for cleaner decoding) adds 1 byte (1.67 ms at 4800 bps, or 0.83 ms at 9600 bps), giving a 7-byte Snake delta a 16-byte wire frame (26.67 ms at 4800 bps; 13.33 ms at 9600 bps)3.
+
+
+Telemetry Stream
+	Binary Payload Layout
+	Payload / Baseline 8B-Framed Size
+	4-FSK @ 4800 bps (20 sps)
+	4-FSK @ 9600 bps (10 sps)
+	Recommended Synchronization Strategy
+	Kirby Dance Trigger
+	anim_id:u8, beat_phase:u16, bpm:u8, flags:u8
+	5 B / 13 B (104 bits)
+	21.67 ms (46.2 Hz)
+	10.83 ms (92.3 Hz)
+	Event-driven on beat or animation changes; 9600 bps clears 60 Hz3
+	Snake ("Snek") Delta
+	head_x,y:u8, tail_pop:u8, food_x,y:u8, score:u16
+	6 B / 14 B (112 bits; 16 B w/ 7B+9B)
+	23.33 ms (42.9 Hz)
+	11.67 ms (85.7 Hz)
+	Grid ticks run at 8–15 Hz; 4800 bps 4-FSK leaves >50% headroom3
+	Pong Physics State
+	ball_x,y:i16, vx,vy:i16, p1_y,p2_y:u16, scores:u8
+	13 B / 21 B (168 bits)
+	35.00 ms (28.6 Hz)
+	17.50 ms (57.1 Hz)
+	20–30 Hz authoritative snapshots + client-side prediction & interpolation3
+	CLI Diff Delta (5 cells)
+	5 × [row:u8, col:u8, char:u8, attr:u8]
+	20 B / 28 B (224 bits)
+	46.67 ms (21.4 Hz)
+	23.33 ms (42.9 Hz)
+	Batch dirty cells every 2–3 frames or step up to 16-QAM (11.67 ms)3
+	Real-World Code 1A: BizHawk Lua SPSC Shared-Memory Producer
+BizHawk provides comm.mmfSetFilename and comm.mmfWrite to write directly into a Windows memory-mapped file34. Rather than dumping unframed text, this Lua producer commits fixed 32-byte SPSC ring-buffer slots on every VBlank (emu.frameadvance()) without touching persistent disk I/O1. Explicitly calling memory.usememorydomain avoids BizHawk's silent default-domain mismatch across cores36.
+
+
+
+
+
+
+Lua
+-- bizhawk_machina_producer.lua
+-- Writes fixed 32-byte telemetry packets into a 64-slot SPSC ring buffer (2056 bytes)
+-- Layout: [0..3] write_seq (u32 LE) | [4..7] reserved | [8..2055] 64 x 32-byte slots
+
+local MMF_NAME   = "machina_state_bus_v1"
+local NUM_SLOTS  = 64
+local SLOT_BYTES = 32
+local HEADER_LEN = 8
+local TOTAL_SIZE = HEADER_LEN + (NUM_SLOTS * SLOT_BYTES)
+
+comm.mmfSetFilename(MMF_NAME)
+comm.mmfWrite(MMF_NAME, string.rep("\x00", TOTAL_SIZE))
+
+-- Always specify the hardware RAM domain explicitly ("RDRAM" for N64, "WRAM" for SNES)
+local TARGET_DOMAIN = "WRAM"
+memory.usememorydomain(TARGET_DOMAIN)
+
+local write_seq = 0
+local ring_shadow = {}
+for i = 0, NUM_SLOTS - 1 do
+   ring_shadow[i] = string.rep("\x00", SLOT_BYTES)
+end
+
+local function pack_u16_be(v)
+   v = v & 0xFFFF
+   return string.char((v >> 8) & 0xFF, v & 0xFF)
+end
+
+local function pack_u32_le(v)
+   return string.char(
+       v & 0xFF,
+       (v >> 8) & 0xFF,
+       (v >> 16) & 0xFF,
+       (v >> 24) & 0xFF
+   )
+end
+
+-- Example SNES WRAM offsets for Kirby Dance / Rhythm state (replace with ROM-verified addresses)
+local ADDR_ANIM_ID    = 0x001024
+local ADDR_BEAT_PHASE = 0x001026
+local ADDR_BPM        = 0x001028
+local ADDR_FLAGS      = 0x001029
+
+local last_hash = -1
+
+local function emit_slot(msg_type, payload)
+   local slot_idx = write_seq % NUM_SLOTS
+   local plen = #payload
+   local pad  = string.rep("\x00", SLOT_BYTES - 2 - plen)
+   ring_shadow[slot_idx] = string.char(msg_type & 0xFF, plen & 0xFF) .. payload .. pad
+   write_seq = write_seq + 1
+
+   local parts = { pack_u32_le(write_seq), "\x00\x00\x00\x00" }
+   for i = 0, NUM_SLOTS - 1 do
+       parts[#parts + 1] = ring_shadow[i]
+   end
+   comm.mmfWrite(MMF_NAME, table.concat(parts))
+end
+
+while true do
+   local anim_id    = memory.read_u8(ADDR_ANIM_ID)
+   local beat_phase = memory.read_u16_le(ADDR_BEAT_PHASE)
+   local bpm        = memory.read_u8(ADDR_BPM)
+   local flags      = memory.read_u8(ADDR_FLAGS)
+
+   -- Delta-gate: emit only when RAM state transitions occur
+   local h = (anim_id << 24) | (beat_phase << 8) | bpm ~ flags
+   if h ~= last_hash then
+       local payload = string.char(anim_id) .. pack_u16_be(beat_phase) .. string.char(bpm, flags)
+       emit_slot(0x03, payload) -- 0x03 = KIRBY_DANCE_TRIGGER
+       last_hash = h
+   end
+
+   emu.frameadvance()
+end
+
+Real-World Code 1B: Python 48 kHz 4-FSK CPFSK Audio Modem and Game-State Handler
+This Python daemon opens a full-duplex sounddevice.Stream locked to 48,000 Hz with blocksize=256 (16.00 ms 3-buffer VB-Cable pipe)3. Its continuous-phase 4-FSK modulator and non-coherent quadrature (I/Q) matched-filter demodulator were verified in AWGN simulation to deliver 0 bit errors down to 6 dB SNR at both 4800 bps (sps=20, tones 2400/4800/7200/9600 Hz) and 9600 bps (sps=10, tones 2400/7200/12000/16800 Hz)—noting that live VoIP jitter and codec psychoacoustics add real-world margin requirements beyond pure AWGN3. For Pong, the receiver incorporates Gabriel Gambetta's authoritative server reconciliation and remote-entity interpolation so 20–30 Hz audio packets render smoothly at 60 FPS4.
+
+
+
+
+
+
+Python
+"""
+machina_fsk_telecomms.py
+Locked 48 kHz 4-FSK CPFSK acoustic modem + mmap SPSC reader + Snake/Pong/Kirby handler.
+Requires: numpy, sounddevice (pip install numpy sounddevice)
+"""
+from __future__ import annotations
+from collections import deque
+from dataclasses import dataclass
+import mmap
+import struct
+import threading
+import time
+import numpy as np
+import sounddevice as sd
+
+FS = 48_000
+# 9600 bps (sps=10) fits fullband 48 kHz PCM / high-bitrate Opus CELT.
+# Use SPS=20, TONES=(2400, 4800, 7200, 9600) for 4800 bps over narrower channels.
+SPS = 10
+TONES = np.array([2400.0, 7200.0, 12000.0, 16800.0], dtype=np.float64)
+BLOCKSIZE = 256  # 5.33 ms/buf -> 16.00 ms 3-buffer VB-Cable pipe (< 1 VBlank @ 60 Hz)
+
+MSG_SNAKE_DELTA = 0x01
+MSG_PONG_STATE  = 0x02
+MSG_KIRBY_DANCE = 0x03
+MSG_CLI_DIFF    = 0x04
+
+SYNC_WORD = 0xAA55
+
+
+def crc16_ccitt(data: bytes, init: int = 0xFFFF) -> int:
+   crc = init
+   for b in data:
+       crc ^= b << 8
+       for _ in range(8):
+           crc = ((crc << 1) ^ 0x1021) & 0xFFFF if (crc & 0x8000) else (crc << 1) & 0xFFFF
+   return crc
+
+
+def pack_frame(msg_type: int, seq: int, payload: bytes) -> bytes:
+   """9-byte framing: 2B preamble + 2B sync + 1B type + 1B seq + 1B len + 2B CRC16."""
+   body = struct.pack(">HBBB", SYNC_WORD, msg_type & 0xFF, seq & 0xFF, len(payload)) + payload
+   crc = crc16_ccitt(body)
+   return b"\x55\x55" + body + struct.pack(">H", crc)
+
+
+class CPFSKModem:
+   """Continuous-phase 4-FSK modulator & non-coherent quadrature (I/Q) demodulator."""
+
+   def __init__(self, fs: int = FS, sps: int = SPS, tones: np.ndarray = TONES) -> None:
+       self.fs = fs
+       self.sps = sps
+       self.tones = tones
+       self._tx_phase = 0.0
+       t_sym = np.arange(sps, dtype=np.float64) / fs
+       self._cos_bank = np.cos(2.0 * np.pi * np.outer(tones, t_sym)).astype(np.float32)
+       self._sin_bank = np.sin(2.0 * np.pi * np.outer(tones, t_sym)).astype(np.float32)
+       self._rx_sample_buf = np.empty(0, dtype=np.float32)
+       self._rx_bytes = bytearray()
+
+   def modulate_frame(self, frame: bytes, amplitude: float = 0.7) -> np.ndarray:
+       """Convert framed bytes into phase-continuous float32 audio samples."""
+       raw = np.frombuffer(frame, dtype=np.uint8)
+       syms = np.empty(raw.size * 4, dtype=np.uint8)
+       syms[0::4] = (raw >> 6) & 0x03
+       syms[1::4] = (raw >> 4) & 0x03
+       syms[2::4] = (raw >> 2) & 0x03
+       syms[3::4] = raw & 0x03
+
+       freqs = np.repeat(self.tones[syms], self.sps)
+       dphase = (2.0 * np.pi * freqs) / self.fs
+       phases = self._tx_phase + np.cumsum(dphase)
+       self._tx_phase = float(phases[-1] % (2.0 * np.pi))
+       return (amplitude * np.sin(phases)).astype(np.float32)
+
+   def demodulate_chunk(self, samples: np.ndarray) -> list[tuple[int, int, bytes]]:
+       """Non-coherent I/Q energy correlation per symbol + sliding CRC-16 frame extractor."""
+       buf = np.concatenate((self._rx_sample_buf, samples.astype(np.float32, copy=False)))
+       n_syms = len(buf) // self.sps
+       usable = n_syms - (n_syms % 4)
+       if usable == 0:
+           self._rx_sample_buf = buf
+           return []
+
+       blocks = buf[: usable * self.sps].reshape(usable, self.sps)
+       self._rx_sample_buf = buf[usable * self.sps :]
+
+       i_corr = blocks @ self._cos_bank.T
+       q_corr = blocks @ self._sin_bank.T
+       syms = np.argmax(i_corr * i_corr + q_corr * q_corr, axis=1).astype(np.uint8)
+
+       out = (syms[0::4] << 6) | (syms[1::4] << 4) | (syms[2::4] << 2) | syms[3::4]
+       self._rx_bytes.extend(out.tobytes())
+       return self._extract_frames()
+
+   def _extract_frames(self) -> list[tuple[int, int, bytes]]:
+       frames: list[tuple[int, int, bytes]] = []
+       while True:
+           idx = self._rx_bytes.find(b"\xAA\x55")
+           if idx < 0:
+               del self._rx_bytes[:-1]
+               break
+           if idx > 0:
+               del self._rx_bytes[:idx]
+           if len(self._rx_bytes) < 7:
+               break
+           _, msg_type, seq, plen = struct.unpack(">HBBB", self._rx_bytes[:5])
+           total_len = 5 + plen + 2
+           if plen > 64:
+               del self._rx_bytes[:2]
+               continue
+           if len(self._rx_bytes) < total_len:
+               break
+           body = bytes(self._rx_bytes[: 5 + plen])
+           rx_crc = struct.unpack(">H", self._rx_bytes[5 + plen : total_len])[0]
+           if crc16_ccitt(body) == rx_crc:
+               frames.append((msg_type, seq, body[5:]))
+               del self._rx_bytes[:total_len]
+           else:
+               del self._rx_bytes[:2]
+       return frames
+
+
+@dataclass
+class PongSnapshot:
+   seq: int
+   ball_x: float
+   ball_y: float
+   vx: float
+   vy: float
+   p1_y: float
+   p2_y: float
+   scores: tuple[int, int]
+
+
+class PongPredictor:
+   """Authoritative server reconciliation + remote paddle interpolation (Gambetta model)."""
+
+   def __init__(self) -> None:
+       self.pending_inputs: deque[tuple[int, float]] = deque()
+       self.remote_history: deque[tuple[float, float]] = deque(maxlen=8)
+       self.local_p1_y: float = 120.0
+       self.ball = [160.0, 120.0, 0.0, 0.0]
+
+   def apply_local_input(self, input_seq: int, dy: float) -> None:
+       self.local_p1_y = max(0.0, min(240.0, self.local_p1_y + dy))
+       self.pending_inputs.append((input_seq, dy))
+
+   def reconcile(self, snap: PongSnapshot, now: float) -> None:
+       self.local_p1_y = snap.p1_y
+       self.ball = [snap.ball_x, snap.ball_y, snap.vx, snap.vy]
+       while self.pending_inputs and self.pending_inputs[0][0] <= snap.seq:
+           self.pending_inputs.popleft()
+       for _, dy in self.pending_inputs:
+           self.local_p1_y = max(0.0, min(240.0, self.local_p1_y + dy))
+       self.remote_history.append((now, snap.p2_y))
+
+   def interpolated_remote_p2(self, render_time: float, interp_delay: float = 0.05) -> float:
+       target_t = render_time - interp_delay
+       hist = list(self.remote_history)
+       if len(hist) < 2:
+           return hist[-1][1] if hist else 120.0
+       for (t0, y0), (t1, y1) in zip(hist, hist[1:]):
+           if t0 <= target_t <= t1 and t1 > t0:
+               alpha = (target_t - t0) / (t1 - t0)
+               return y0 + alpha * (y1 - y0)
+       return hist[-1][1]
+
+
+class MachinaTelecommsBus:
+   """Full-duplex sounddevice runner bridging mmap ring buffer to isolated VB-Audio Cables."""
+
+   def __init__(self, tx_device: int | str | None = None, rx_device: int | str | None = None) -> None:
+       self.modem = CPFSKModem()
+       self.pong = PongPredictor()
+       self.tx_queue: deque[np.ndarray] = deque(maxlen=64)
+       self._tx_rem = np.empty(0, dtype=np.float32)
+       self._lock = threading.Lock()
+       self._seq = 0
+       self.tx_device = tx_device
+       self.rx_device = rx_device
+
+   def enqueue(self, msg_type: int, payload: bytes) -> None:
+       frame = pack_frame(msg_type, self._seq, payload)
+       self._seq = (self._seq + 1) & 0xFF
+       pcm = self.modem.modulate_frame(frame)
+       with self._lock:
+           self.tx_queue.append(pcm)
+
+   def _audio_callback(self, indata: np.ndarray, outdata: np.ndarray, frames: int, _t, status) -> None:
+       for msg_type, seq, payload in self.modem.demodulate_chunk(indata[:, 0]):
+           self._dispatch(msg_type, seq, payload)
+
+       written = 0
+       outdata.fill(0.0)
+       with self._lock:
+           while written < frames:
+               if self._tx_rem.size == 0:
+                   if not self.tx_queue:
+                       break
+                   self._tx_rem = self.tx_queue.popleft()
+               take = min(frames - written, self._tx_rem.size)
+               outdata[written : written + take, 0] = self._tx_rem[:take]
+               self._tx_rem = self._tx_rem[take:]
+               written += take
+
+   def _dispatch(self, msg_type: int, seq: int, payload: bytes) -> None:
+       if msg_type == MSG_SNAKE_DELTA and len(payload) == 7:
+           hx, hy, tail_pop, fx, fy, score = struct.unpack(">BBBBBH", payload)
+           # Route directly to CLI cell-diff renderer or Ventrilo Server A TTS alert
+       elif msg_type == MSG_PONG_STATE and len(payload) == 13:
+           bx, by, vx, vy, p1, p2, sc = struct.unpack(">hhhhHHB", payload)
+           snap = PongSnapshot(seq, bx / 16.0, by / 16.0, vx / 16.0, vy / 16.0, p1 / 16.0, p2 / 16.0, (sc >> 4, sc & 0xF))
+           self.pong.reconcile(snap, time.monotonic())
+       elif msg_type == MSG_KIRBY_DANCE and len(payload) == 5:
+           anim_id, beat_phase, bpm, flags = struct.unpack(">BHBB", payload)
+           # Sync 3D Kirby dance phase / trigger Server A phonetic callout
+
+   def run(self, mmf_tagname: str = "machina_state_bus_v1") -> None:
+       """Attach to Windows named MMF (fileno=-1) and stream full-duplex audio."""
+       ring = mmap.mmap(-1, 8 + 64 * 32, tagname=mmf_tagname, access=mmap.ACCESS_READ)
+       last_seq = 0
+       device_pair = (self.rx_device, self.tx_device) if (self.rx_device or self.tx_device) else None
+       with sd.Stream(
+           samplerate=FS,
+           blocksize=BLOCKSIZE,
+           channels=1,
+           dtype="float32",
+           device=device_pair,
+           latency="low",
+           callback=self._audio_callback,
+       ):
+           try:
+               while True:
+                   write_seq = struct.unpack_from("<I", ring, 0)[0]
+                   while last_seq < write_seq:
+                       slot_off = 8 + ((last_seq % 64) * 32)
+                       msg_type, plen = ring[slot_off], ring[slot_off + 1]
+                       if 0 < plen <= 30:
+                           self.enqueue(msg_type, ring[slot_off + 2 : slot_off + 2 + plen])
+                       last_seq += 1
+                   time.sleep(0.001)  # Hybrid spin/yield avoids burning 100% CPU core
+           finally:
+               ring.close()
+
+Enforcing feedback isolation in MachinaTelecommsBus requires binding tx_device to VB-Audio Cable A (feeding the Ventrilo Server B transmitter) while binding rx_device exclusively to an independent virtual cable receiving Phantom listener outputs1. Whenever live loudspeakers and open microphones coexist in the same room as Server A, lock the speaker DAC and mic ADC to a single 48 kHz hardware clock and apply Adaptive Acoustic Echo Cancellation (AEC) or high-Q surgical notching (Q = 20–40 across 2.5–6 kHz, attenuating spikes by -6 to -12 dB) so acoustic bleed cannot re-enter the telemetry carrier2.
+2. Virtual-DOM Diffing for CLI Screens and UX Inferentials
+Redrawing a terminal game by calling os.system('cls') or repainting the full viewport every frame produces severe blinking and floods stdout at 60 Hz6. Modern terminal interfaces adopt the same retained-mode reconciliation model used by browser DOM engines: diffing a back buffer (desired virtual state) against a front buffer (current physical screen) to emit minimal ANSI mutations, then bracketing each frame in DEC Mode 2026 Synchronized Output (\x1b[?2026h ... \x1b[?2026l) so supporting terminal emulators paint the entire update atomically without tearing6.
+
+
+CLI Rendering Paradigm
+	Diff Granularity
+	Layout Engine
+	Flicker Prevention Mechanism
+	UX Inferential & Accessibility Support
+	Best Fit in This Stack
+	Custom Cell-Buffer + DEC 2026
+	Per-cell (row, col, char, attr)7
+	Explicit 2D grid / rects
+	Atomic frame bracket \x1b[?2026h...l6
+	Exports exact 4-byte cell deltas directly over 4-FSK modem3
+	60 Hz Snake, Pong, Kirby ASCII stage + remote CLI sync
+	React + Ink (v7 / React 19)
+	Virtual DOM tree -> incremental line diffing (log-update.ts)5
+	Yoga Flexbox (C++/WASM)5
+	Incremental mode skips unchanged lines5
+	Parallel semantic accessibility path (internal_accessibility ARIA-like roles) + Kitty keyboard protocol5
+	Interactive Ventrilo telemetry HUD, server diagnostics, bank controls
+	Python curses (ncurses)
+	Virtual screen vs. physical screen via doupdate()41
+	Manual windows & pads (newwin)43
+	Stage via wnoutrefresh(), flush once with doupdate()41
+	Low-level cursor/key codes; requires windows-curses on Windows45
+	Portable zero-dependency local console monitor
+	Textual Compositor
+	Dirty-region widget tracking + diff buffers46
+	CSS-like grid & dock layout
+	Retained-mode dirty-region compositor46
+	Reactive focus management and rich mouse/key dispatch
+	Full-featured Python TUI control plane
+	Real-World Code 2A: Zero-Flicker Python Double-Buffered Cell-Diff Engine (DEC 2026 + Modem Delta Emitter)
+This Python renderer acts as a low-level virtual DOM for 2D ASCII games (Snake, Pong, Kirby Dance grids). On each tick it compares back against front, skips untouched rows via fast byte equality checks, coalesces contiguous horizontal writes to omit redundant cursor-positioning escapes, wraps the output in DEC Mode 2026 synchronized output6, and packages modified (row, col, char, attr) cells into 20-byte MSG_CLI_DIFF bursts for the 4-FSK bus3.
+
+
+
+
+
+
+Python
+"""
+cli_cell_diff_engine.py
+Double-buffered 2D terminal cell-diff engine with DEC Mode 2026 synchronized output
+and binary 4-byte cell-delta extraction for acoustic telemetry streaming.
+"""
+from __future__ import annotations
+import struct
+import sys
+
+DEC_SYNC_START = "\x1b[?2026h"
+DEC_SYNC_END   = "\x1b[?2026l"
+HIDE_CURSOR    = "\x1b[?25l"
+SHOW_CURSOR    = "\x1b[?25h"
+ALT_SCREEN_ON  = "\x1b[?1049h"
+ALT_SCREEN_OFF = "\x1b[?1049l"
+RESET_ATTR     = "\x1b[0m"
+
+
+class TerminalCellDiffRenderer:
+   """Retained-mode 2D character grid with minimal ANSI emission and binary diff export."""
+
+   def __init__(self, rows: int, cols: int) -> None:
+       self.rows = rows
+       self.cols = cols
+       self._front_ch = [bytearray(b" " * cols) for _ in range(rows)]
+       self._front_at = [bytearray(cols) for _ in range(rows)]
+       self._back_ch  = [bytearray(b" " * cols) for _ in range(rows)]
+       self._back_at  = [bytearray(cols) for _ in range(rows)]
+       self._entered = False
+
+   def __enter__(self) -> "TerminalCellDiffRenderer":
+       sys.stdout.write(ALT_SCREEN_ON + HIDE_CURSOR + "\x1b[2J")
+       sys.stdout.flush()
+       self._entered = True
+       return self
+
+   def __exit__(self, *_exc) -> None:
+       if self._entered:
+           sys.stdout.write(RESET_ATTR + SHOW_CURSOR + ALT_SCREEN_OFF)
+           sys.stdout.flush()
+
+   def clear_back(self, attr: int = 7) -> None:
+       space_row = b" " * self.cols
+       attr_row = bytes([attr]) * self.cols
+       for r in range(self.rows):
+           self._back_ch[r][:] = space_row
+           self._back_at[r][:] = attr_row
+
+   def put_cell(self, r: int, c: int, ch: str, attr: int = 7) -> None:
+       if 0 <= r < self.rows and 0 <= c < self.cols:
+           self._back_ch[r][c] = ord(ch[0]) & 0x7F
+           self._back_at[r][c] = attr & 0xFF
+
+   def put_text(self, r: int, c: int, text: str, attr: int = 7) -> None:
+       if not (0 <= r < self.rows):
+           return
+       for i, ch in enumerate(text):
+           col = c + i
+           if col >= self.cols:
+               break
+           if col >= 0:
+               self._back_ch[r][col] = ord(ch) & 0x7F
+               self._back_at[r][col] = attr & 0xFF
+
+   def commit(self) -> list[bytes]:
+       """Diff back vs front, emit atomic DEC-2026 frame, return 20-byte (5-cell) telemetry packets."""
+       out: list[str] = [DEC_SYNC_START]
+       changed_cells: list[tuple[int, int, int, int]] = []
+       last_r, last_c, last_attr = -1, -1, -1
+
+       for r in range(self.rows):
+           f_ch, b_ch = self._front_ch[r], self._back_ch[r]
+           f_at, b_at = self._front_at[r], self._back_at[r]
+           if f_ch == b_ch and f_at == b_at:
+               continue
+
+           for c in range(self.cols):
+               ch, at = b_ch[c], b_at[c]
+               if ch != f_ch[c] or at != f_at[c]:
+                   f_ch[c] = ch
+                   f_at[c] = at
+                   changed_cells.append((r, c, ch, at))
+
+                   if r != last_r or c != last_c:
+                       out.append(f"\x1b[{r + 1};{c + 1}H")
+                   if at != last_attr:
+                       fg = 30 + (at & 0x07)
+                       bold = ";1" if (at & 0x08) else ""
+                       out.append(f"\x1b[0;{fg}{bold}m")
+                       last_attr = at
+                   out.append(chr(ch))
+                   last_r, last_c = r, c + 1
+
+       out.append(RESET_ATTR + DEC_SYNC_END)
+       if changed_cells:
+           sys.stdout.write("".join(out))
+           sys.stdout.flush()
+
+       packets: list[bytes] = []
+       for i in range(0, len(changed_cells), 5):
+           chunk = changed_cells[i : i + 5]
+           packets.append(b"".join(struct.pack(">BBBB", r, c, ch, at) for r, c, ch, at in chunk))
+       return packets
+
+Real-World Code 2B: React + Ink Virtual-DOM HUD with UX Inferentials
+For operator control panels monitoring Ventrilo Server A/B, Phantom listeners, and Kirby Dance rhythm phase, React + Ink routes JSX through react-reconciler into Yoga Flexbox layout and applies incremental line-by-line diffing5. Two UX-inferential patterns matter in production Ink apps: first, explicit viewport slicing, because Ink's Yoga engine has no native overflow: scroll or overflow: hidden and unclipped lines overwrite adjacent panes48; second, diagnostic state inference, translating raw buffer sizes, SNR, and CRC error ratios into immediate operator guidance—leveraging Ink's semantic screen-reader text tree (internal_accessibility) when assistive rendering is active1.
+
+
+
+
+
+
+TypeScript
+// MachinaTelemetryHUD.tsx (React 19 + Ink v7)
+import React, { useMemo, useState } from "react";
+import { Box, Text, useInput } from "ink";
+
+interface TelemetrySnapshot {
+ serverALatencyMs: number;
+ serverBSnrDb: number;
+ crcErrorRate: number;      // 0.0 - 1.0
+ vbBufferSamples: number;   // 128 | 256 | 512 | 1024
+ kirbyBeatPhase: number;    // 0..65535
+ kirbyBpm: number;
+ recentEvents: string[];
+}
+
+function inferLinkHealth(s: TelemetrySnapshot): {
+ label: string;
+ color: "green" | "yellow" | "red";
+ diagnosis: string;
+} {
+ if (s.vbBufferSamples > 512) {
+   return {
+     label: "LATENCY BREACH",
+     color: "red",
+     diagnosis: "3-buffer pipe exceeds 32 ms (2 VBlanks). Reduce VB-Cable blocksize <= 512.",
+   };
+ }
+ if (s.crcErrorRate > 0.02 || s.serverBSnrDb < 8.0) {
+   return {
+     label: "CARRIER DEGRADED",
+     color: "red",
+     diagnosis: "Check Server B codec lock (PCM/G.722/Opus CELT) and verify no Phantom loopback.",
+   };
+ }
+ if (s.serverALatencyMs > 40) {
+   return {
+     label: "JITTER WARNING",
+     color: "yellow",
+     diagnosis: "Client-side prediction active; interpolating remote Pong and Kirby frames.",
+   };
+ }
+ return {
+   label: "PHASE LOCKED",
+   color: "green",
+   diagnosis: "48 kHz sample clock and 4-FSK CRC-16 carrier nominal.",
+ };
+}
+
+export const MachinaTelemetryHUD: React.FC<{ data: TelemetrySnapshot; maxLogRows?: number }> = ({
+ data,
+ maxLogRows = 6,
+}) => {
+ const [selectedBank, setSelectedBank] = useState<number>(0);
+ const banks = ["Snake WRAM", "Pong Physics", "Kirby Dance"];
+
+ useInput((_input, key) => {
+   if (key.leftArrow) setSelectedBank((b) => (b + banks.length - 1) % banks.length);
+   if (key.rightArrow) setSelectedBank((b) => (b + 1) % banks.length);
+ });
+
+ const health = useMemo(() => inferLinkHealth(data), [data]);
+ // Explicit viewport slice: Ink/Yoga has no native overflow:scroll
+ const visibleLogs = data.recentEvents.slice(-maxLogRows);
+ const beatPct = Math.round((data.kirbyBeatPhase / 65535) * 100);
+ const barFilled = Math.round(beatPct / 5);
+
+ return (
+   <Box flexDirection="column" borderStyle="round" borderColor={health.color} paddingX={1}>
+     <Box justifyContent="space-between">
+       <Text bold>STATE OF MACHINA // VENTRILO TELEMETRY BUS</Text>
+       <Text color={health.color} bold>
+         [{health.label}]
+       </Text>
+     </Box>
+
+     <Text dimColor>{health.diagnosis}</Text>
+
+     <Box marginTop={1} gap={2}>
+       {banks.map((name, idx) => (
+         <Text
+           key={name}
+           inverse={idx === selectedBank}
+           color={idx === selectedBank ? "cyan" : "gray"}
+         >
+           {` ${name} `}
+         </Text>
+       ))}
+     </Box>
+
+     <Box marginTop={1} justifyContent="space-between">
+       <Text>
+         Pipe: <Text bold>{((3 * data.vbBufferSamples) / 48).toFixed(1)} ms</Text> ({data.vbBufferSamples} smp)
+       </Text>
+       <Text>
+         SNR: <Text bold>{data.serverBSnrDb.toFixed(1)} dB</Text> | CRC Err:{" "}
+         <Text bold>{(data.crcErrorRate * 100).toFixed(2)}%</Text>
+       </Text>
+     </Box>
+
+     <Box marginTop={1}>
+       <Text>
+         Kirby BPM {data.kirbyBpm}: [{"#".repeat(barFilled)}
+         {"-".repeat(20 - barFilled)}] {beatPct}%
+       </Text>
+     </Box>
+
+     <Box flexDirection="column" marginTop={1} borderStyle="single" borderColor="gray" paddingX={1}>
+       {visibleLogs.map((line, i) => (
+         <Text key={`${i}-${line}`} wrap="truncate-end">
+           {line}
+         </Text>
+       ))}
+     </Box>
+   </Box>
+ );
+};
+
+3. Doom Horizon Skyboxes, Mario 64 Ripple Paintings, and Recursive Portal Instances
+Doom PC Moving Horizon Walls and Depth-Map Skybox Optimization
+In id Software's Doom (r_sky.c and r_plane.c), F_SKY1 is not drawn as a normal flat; instead, it signals the visplane loop to bypass sector lighting, set dc_texturemid = skytexturemid for the vertical horizon, and map each screen column into a 256-column cylindrical sky texture via angle = (viewangle + xtoviewangle[x]) >> ANGLETOSKYSHIFT49. Level authors built distant moving horizon walls through three successive engine mechanisms: vanilla Doom lowered a thin perimeter sector with F_SKY1 ceilings to open an upper-sidedef sky window52; Boom introduced linedef actions 271 and 272 to transfer scrolling skies onto tagged sectors53; and ZDoom added Line_Horizon (special 9 in Hexen format, 337 in Doom format, with Mirror at 336) to project floor and ceiling planes infinitely to the horizon alongside MAPINFO sky scroll velocities (sky1 SKY1 0.1) and 3D SkyViewpoint skyboxes49.
+Reproducing Doom's moving-horizon discipline inside a modern WebGL or OpenGL depth-buffer pipeline relies on reversed draw order for early-Z rejection54. First, render all foreground level geometry so the depth buffer records near-to-far occluders. Second, render the skybox and moving horizon wall strip last using gl_Position = clipPos.xyww (forcing normalized device depth z/w = w/w = 1.0, the exact far plane) paired with gl.depthFunc(gl.LEQUAL)54. Because the framebuffer clears depth to 1.0, the default GL_LESS test would discard every skybox pixel; switching to GL_LEQUAL ensures the hardware early-Z test invokes the fragment shader only on uncovered horizon pixels while foreground walls seamlessly occlude the moving skyline54.
+Real-World Code 3A: WebGL / GLSL Depth-Locked Skybox with Doom-Style Moving Horizon Walls
+
+
+
+
+
+
+OpenGL Shading Language
+// --- VERTEX SHADER: Depth-locked skybox + moving horizon wall layer ---
+#version 300 es
+layout(location = 0) in vec3 aPosition; // Unit cube centered on camera
+
+uniform mat4 uProjection;
+uniform mat4 uViewNoTranslation; // mat4(mat3(viewMatrix)) strips camera translation
+
+out vec3 vDir;
+
+void main() {
+   vDir = aPosition;
+   vec4 clipPos = uProjection * uViewNoTranslation * vec4(aPosition, 1.0);
+   // Perspective divide yields z = w / w = 1.0 -> maximum depth (draw LAST with GL_LEQUAL)
+   gl_Position = clipPos.xyww;
+}
+
+
+
+
+
+
+
+OpenGL Shading Language
+// --- FRAGMENT SHADER: Cylindrical Doom-style scrolling sky + moving horizon wall silhouette ---
+#version 300 es
+precision highp float;
+
+in vec3 vDir;
+uniform sampler2D uSkyCylindrical;   // Seamless 360-degree sky panorama (Doom 256x128 style)
+uniform sampler2D uHorizonWallTex;   // Distant scrolling fortress/megastructure strip
+uniform float uTime;
+uniform float uSkyScrollSpeed;       // Equivalent to MAPINFO sky1 scroll (e.g., 0.015)
+uniform float uWallScrollSpeed;      // Moving horizon wall parallax speed (e.g., -0.04)
+uniform float uWallHeight;           // Elevation angle of horizon wall top (e.g., 0.18)
+
+out vec4 fragColor;
+
+void main() {
+   vec3 d = normalize(vDir);
+   // Cylindrical azimuth u in [0, 1] mirrors Doom's (viewangle + xtoviewangle) >> ANGLETOSKYSHIFT
+   float azimuth = atan(d.z, d.x) / 6.2831853 + 0.5;
+   float elev    = d.y; // -1 (nadir) to +1 (zenith), 0 = exact horizon
+
+   // 1. Base scrolling cylindrical sky
+   vec2 skyUv = vec2(fract(azimuth + uTime * uSkyScrollSpeed), clamp(0.5 - elev * 0.85, 0.0, 1.0));
+   vec3 skyCol = texture(uSkyCylindrical, skyUv).rgb;
+
+   // 2. Moving horizon wall band (crenellated profile modulated along azimuth)
+   float wallU = fract(azimuth * 4.0 + uTime * uWallScrollSpeed);
+   float ridge = uWallHeight + 0.03 * step(0.5, fract(wallU * 8.0));
+   if (elev > -0.05 && elev < ridge) {
+       float wallV = clamp((ridge - elev) / max(ridge + 0.05, 0.001), 0.0, 1.0);
+       vec3 wallCol = texture(uHorizonWallTex, vec2(wallU, wallV)).rgb;
+       float horizonFog = smoothstep(0.0, 0.12, abs(elev));
+       fragColor = vec4(mix(skyCol * 0.75, wallCol, 0.65 + 0.35 * horizonFog), 1.0);
+       return;
+   }
+
+   fragColor = vec4(skyCol, 1.0);
+}
+
+Super Mario 64 Moving Pictures Upgraded to Recursive Portal Instances (kirbyRepo)
+In Super Mario 64 (paintings.c, painting_calculate_point_ripple()), every level portrait is a subdivided 3D mesh—157 vertices and 264 triangles—whose vertices physically deform along a damped radial wave when Mario approaches or jumps through, triggering a warp into a course instance57. Upgrading a Mario 64 painting into a live recursive Portal inside PortalCanvas.tsx and Overworld3DStage.tsx2 enforces three graphics invariants.
+First, the virtual camera transform applies the inverse of the physical camera's transform relative to the source portal onto the destination portal59. During recursive stencil rendering, each depth level increments the stencil buffer (GL_INCR) while keeping the stencil test active so child portals cannot bleed outside parent frames; virtual scenes then render bottom-up from maximum depth down to 0, and the portal aperture is drawn a second time into the cleared depth buffer so foreground objects properly occlude the portal interior59.
+Second, any geometry sitting behind the destination portal plane (between the virtual camera and the destination aperture) would block the view unless clipped59. Dynamically toggling Three.js's global clippingPlanes count forces shader recompilation across the scene61. Instead, Eric Lengyel's oblique view frustum clipping replaces only row 3 of the virtual camera's projection matrix    so the near plane coincides with the camera-space destination portal plane   8:
+  
+
+where    and    evaluates to +1 for    and -1 otherwise8.
+Third, recursion depth must obey both perceptual and computational ceilings. In portal_mirror_heuristics_poc.html and PortalCanvas.tsx, each bounce applies HSV hue rotation, subtle vertex skew, and ordered Bayer dither decay (0.85^d)2. At bounce depth 12, visibility settles at 14.22%, right before sub-pixel aliasing overtakes dither contrast2. Simultaneously, while two facing mirrors scale linearly to 25 scene passes at depth 12, three mutually visible portals explode exponentially to 12,286 worst-case passes, underscoring why PortalCanvas.tsx must enforce maxBounces = 12, screen-space scissor culling, and a single ping-pong FBO pair (rtA / rtB) driven by a bounceIndex uniform2.
+  
+
+Real-World Code 3B: Three.js Oblique Near-Plane Clipping and SM64 Ripple + Bifocal Bayer-Dither Shaders (PortalCanvas.tsx)
+
+
+
+
+
+
+TypeScript
+// portalMathAndShaders.ts — Drop-in module for kirbyRepo/src/components/PortalCanvas.tsx
+import * as THREE from "three";
+
+/**
+* Computes the virtual portal camera matrix:
+* M_virtual = M_dest * RotY(180deg) * inv(M_src) * M_physCam
+*/
+export function computePortalVirtualCamera(
+ physCam: THREE.PerspectiveCamera,
+ srcPortal: THREE.Object3D,
+ dstPortal: THREE.Object3D,
+ outCam: THREE.PerspectiveCamera
+): void {
+ const halfTurn = new THREE.Matrix4().makeRotationY(Math.PI);
+ const srcInv = srcPortal.matrixWorld.clone().invert();
+
+ outCam.matrixWorld
+   .copy(dstPortal.matrixWorld)
+   .multiply(halfTurn)
+   .multiply(srcInv)
+   .multiply(physCam.matrixWorld);
+
+ outCam.matrixWorld.decompose(outCam.position, outCam.quaternion, outCam.scale);
+ outCam.matrixWorldInverse.copy(outCam.matrixWorld).invert();
+ outCam.projectionMatrix.copy(physCam.projectionMatrix);
+}
+
+/**
+* Lengyel (2005) General Oblique View Frustum Near-Plane Clipping (Eq. 7-10, 20).
+* Clips all geometry behind dstPortalPlane in camera space without shader recompilation.
+*/
+export function applyLengyelObliqueNearPlane(
+ cam: THREE.PerspectiveCamera,
+ worldPlane: THREE.Plane
+): void {
+ const camPlane = worldPlane.clone().applyMatrix4(cam.matrixWorldInverse);
+ const clipPlane = new THREE.Vector4(
+   camPlane.normal.x,
+   camPlane.normal.y,
+   camPlane.normal.z,
+   camPlane.constant
+ );
+
+ const proj = cam.projectionMatrix;
+ const invProj = proj.clone().invert();
+ const invProjT = invProj.clone().transpose();
+
+ // Eq. 7: C_clip = (M^-1)^T * C; P_clip = (sgn(C_clip.x), sgn(C_clip.y), 1, 1)
+ // Note: sgn(0) MUST evaluate to +1.0 (not JavaScript Math.sign's 0).
+ const cClip = clipPlane.clone().applyMatrix4(invProjT);
+ const pClip = new THREE.Vector4(
+   cClip.x >= 0.0 ? 1.0 : -1.0,
+   cClip.y >= 0.0 ? 1.0 : -1.0,
+   1.0,
+   1.0
+ );
+
+ // Transform opposite corner back to camera space: Q = M^-1 * P_clip
+ const q = pClip.applyMatrix4(invProj);
+
+ // Eq. 8-9: a = 2 / (C . Q), C' = a * C
+ const scale = 2.0 / clipPlane.dot(q);
+ const cPrime = clipPlane.multiplyScalar(scale);
+
+ // Eq. 10 / 20: Replace row 3 (column-major indices 2, 6, 10, 14) with C' - M_4
+ const e = proj.elements;
+ e[2]  = cPrime.x - e[3];
+ e[6]  = cPrime.y - e[7];
+ e[10] = cPrime.z - e[11];
+ e[14] = cPrime.w - e[15];
+
+ cam.projectionMatrixInverse.copy(proj).invert();
+}
+
+/**
+* SM64 Painting Ripple Vertex Shader + Benjamin Franklin Bifocal Split-Lens & 4x4 Bayer Dither.
+* Pair with a subdivided PlaneGeometry (e.g., 12x12 = 169 verts, matching SM64's 157-vert mesh).
+*/
+export const SM64_PORTAL_VERTEX_SHADER = /* glsl */ `
+ uniform float uTime;
+ uniform vec2  uRippleOrigin;     // UV point where player approached/entered
+ uniform float uRippleMag;        // Wave amplitude (decays over time)
+ uniform float uDispersion;       // Radial wave frequency
+ uniform float uBounceIndex;      // 1..12 per-step unique geometric skew
+
+ varying vec2 vUv;
+ varying vec4 vScreenPos;
+
+ void main() {
+   vUv = uv;
+   vec3 pos = position;
+
+   // SM64 painting_calculate_point_ripple damped radial cosine deformation
+   float dist = distance(uv, uRippleOrigin);
+   float decay = exp(-dist * 3.5);
+   float wave = cos(dist * uDispersion - uTime * 9.0) * uRippleMag * decay;
+   pos.z += wave;
+
+   // Subtle per-bounce twist for House of Mirrors distinction (steps 1..12)
+   float skew = uBounceIndex * 0.015;
+   pos.xy = mat2(cos(skew), -sin(skew), sin(skew), cos(skew)) * pos.xy;
+
+   vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+   gl_Position = projectionMatrix * mvPos;
+   vScreenPos = gl_Position;
+ }
+`;
+
+export const BIFOCAL_BAYER_FRAGMENT_SHADER = /* glsl */ `
+ uniform sampler2D uPortalTex;     // Ping-pong FBO render target (rtA / rtB)
+ uniform float uBounceIndex;       // 1..12
+ uniform float uBifocalSplitY;     // Screen-space Y horizon [0..1] (0.5 = Franklin bifocal)
+ uniform bool  uBifocalEnabled;
+
+ varying vec2 vUv;
+ varying vec4 vScreenPos;
+
+ float bayer4x4(vec2 p) {
+   ivec2 c = ivec2(mod(p, 4.0));
+   int idx = c.y * 4 + c.x;
+   const float m[16] = float[16](
+      0.0,  8.0,  2.0, 10.0,
+     12.0,  4.0, 14.0,  6.0,
+      3.0, 11.0,  1.0,  9.0,
+     15.0,  7.0, 13.0,  5.0
+   );
+   return (m[idx] + 0.5) / 16.0;
+ }
+
+ vec3 hueShift(vec3 col, float angle) {
+   const vec3 k = vec3(0.57735);
+   float ca = cos(angle);
+   return col * ca + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - ca);
+ }
+
+ void main() {
+   vec2 screenUv = (vScreenPos.xy / vScreenPos.w) * 0.5 + 0.5;
+   vec2 sampleUv = screenUv;
+
+   // Benjamin Franklin split-lens: lower half magnifies near-field, upper half stays far-field
+   if (uBifocalEnabled && screenUv.y < uBifocalSplitY) {
+     sampleUv = (screenUv - vec2(0.5, uBifocalSplitY * 0.5)) * 0.82 + vec2(0.5, uBifocalSplitY * 0.5);
+   }
+
+   // Per-bounce alpha decay: 0.85^bounceIndex (~14.22% at bounce 12)
+   float alpha = pow(0.85, clamp(uBounceIndex, 0.0, 12.0));
+   if (alpha < bayer4x4(gl_FragCoord.xy)) {
+     discard;
+   }
+
+   vec3 col = texture2D(uPortalTex, clamp(sampleUv, 0.0, 1.0)).rgb;
+   col = hueShift(col, uBounceIndex * 0.28);
+
+   if (uBifocalEnabled && abs(screenUv.y - uBifocalSplitY) < 0.003) {
+     col = mix(col, vec3(0.95), 0.7);
+   }
+   gl_FragColor = vec4(col, 1.0);
+ }
+`;
+
+Real-World Code 3C: Bounded 0x Heuristic Sleep / 32x SNES-Turbo Catch-Up (multiplayerEngine.ts)
+Within kirbyRepo, integrating off-screen region persistence into SporeNetworkSim.tsx and multiplayerEngine.ts offers two clean architectural pathways: Approach A keeps the 0x sleep delta and 32x catch-up loop inside a pure TypeScript reducer with zero serialization overhead directly feeding Three.js uniforms, while Approach B offloads massive bursts (>10,000 ticks) to a Web Worker / SharedArrayBuffer ring to isolate the main render thread2. In either architecture, returning to a region after 10 minutes away accumulates 36,000 ticks at 60 Hz—requiring 18.75 seconds of continuous 32x playback if replayed naively3. Enforcing a hard 4.0 ms per-frame wall-clock cap combined with closed-form analytical jumping for deltas exceeding 512 ticks preserves the exact SNES fast-forward visual burst (replaying the final 512 ticks at 32x over 16 frames, or 266.7 ms) without stalling Overworld3DStage.tsx2.
+
+
+
+
+
+
+TypeScript
+// turboCatchup.ts — Approach A pure reducer for kirbyRepo/src/utils/multiplayerEngine.ts
+export interface RegionSimState {
+ regionId: string;
+ simTick: number;
+ lastActiveWorldTick: number;
+ isSleeping: boolean;
+ sporeBiomass: number;      // Logistic state variable supporting analytical jump
+ growthRatePerTick: number;
+ carryingCapacity: number;
+ rngState: number;          // Deterministic LCG state
+}
+
+const MAX_FRAME_BUDGET_MS = 4.0;   // Hard main-thread wall-clock cap
+const TURBO_MULTIPLIER    = 32;    // 32x SNES-Turbo catch-up cadence
+const ANALYTICAL_JUMP_MIN = 512;   // Replay final 512 ticks visually (16 frames = 266.7 ms)
+
+function stepDeterministicTick(state: RegionSimState): void {
+ state.rngState = (Math.imul(state.rngState, 1664525) + 1013904223) >>> 0;
+ const jitter = ((state.rngState >>> 16) / 65536 - 0.5) * 0.0002;
+ const r = state.growthRatePerTick + jitter;
+ const k = state.carryingCapacity;
+ state.sporeBiomass = Math.min(
+   k,
+   Math.max(0, state.sporeBiomass + r * state.sporeBiomass * (1 - state.sporeBiomass / k))
+ );
+ state.simTick += 1;
+}
+
+function analyticalJump(state: RegionSimState, jumpTicks: number): void {
+ const k = state.carryingCapacity;
+ const p0 = Math.max(1e-6, state.sporeBiomass);
+ const ratio = (k - p0) / p0;
+ state.sporeBiomass = k / (1 + ratio * Math.exp(-state.growthRatePerTick * jumpTicks));
+ state.simTick += jumpTicks;
+}
+
+export function updateRegionWithHeuristicSleep(
+ state: RegionSimState,
+ currentWorldTick: number,
+ playerIsNearby: boolean
+): { rendered: boolean; ticksExecuted: number; mode: "0x_SLEEP" | "1x_LIVE" | "32x_TURBO" } {
+ if (!playerIsNearby) {
+   state.isSleeping = true;
+   return { rendered: false, ticksExecuted: 0, mode: "0x_SLEEP" };
+ }
+
+ let delta = currentWorldTick - state.simTick;
+ if (delta <= 0) {
+   state.isSleeping = false;
+   return { rendered: true, ticksExecuted: 0, mode: "1x_LIVE" };
+ }
+
+ // Analytical jump for long absences (> 8.53 s @ 60 Hz), preserving 512-tick 32x visual burst
+ if (state.isSleeping && delta > ANALYTICAL_JUMP_MIN) {
+   analyticalJump(state, delta - ANALYTICAL_JUMP_MIN);
+   delta = currentWorldTick - state.simTick;
+ }
+ state.isSleeping = false;
+
+ const targetSteps = Math.min(delta, TURBO_MULTIPLIER);
+ const t0 = performance.now();
+ let executed = 0;
+
+ while (executed < targetSteps) {
+   stepDeterministicTick(state);
+   executed += 1;
+   if (performance.now() - t0 >= MAX_FRAME_BUDGET_MS) {
+     break;
+   }
+ }
+
+ return {
+   rendered: true,
+   ticksExecuted: executed,
+   mode: executed > 1 ? "32x_TURBO" : "1x_LIVE",
+ };
+}
+
+4. Guild Wars and Diablo II Cross-Map Instancing and Faction Conformance
+Instantiating a party from one map into another while conforming their relationship to the next encountered group—whether same-team match, neutral non-aggro, or neutral aggro / hostile—fuses Guild Wars 1's strict outpost-to-instance lifecycle with Diablo II's seeded-world pairwise relation matrix9.
+
+
+Architectural Dimension
+	Guild Wars 1 (ArenaNet Model)
+	Diablo II (Blizzard North Model)
+	Unified Cross-Map Hybrid Design
+	World Partitioning
+	Persistent social Towns/Outposts vs. ephemeral private Explorable/Mission/PvP instances discarded when empty18
+	Single 1–8 player seeded world instance spanning all Acts, Towns (Sanctuaries), and dungeons63
+	Persistent Outpost/Town hub + dynamically spawned seeded sub-instances via Connection Server13
+	Map Determinism
+	Authored zones with quest-modulated NPC/mob spawns; character world state saved as single DB BLOB18
+	31-bit map layout seed (offline .d2s offset 0xAB, .map 32-bit list at 0x08) drives DRLG preset rooms; separate session RNG seed drives drops/combat9
+	Carry mapSeed31 across transitions to preserve layout; mint fresh sessionRngSeed per encounter
+	Same-Team Conformance
+	Alliance Battles combine 3 separate 4-player parties into a 12-player faction ("party" skills remain 4-man; "ally" presence and shrine pips count 12-man, capped at 4 pips)21
+	Democratic mutual Invite/Accept (P menu, Green); +35% XP pool in same named area within ~2 screens, zone-scoped gold split, shared Town Portals10
+	Two-tier team scoping: partyId (tight 4-man buffs/XP) nested inside factionId (broad allied objectives)
+	Neutral Non-Aggro
+	Persistent Outpost hubs (no combat) and neutral uncaptured shrines prior to capture momentum18
+	Default White state on join: coexist on same map, targeting falls through to monsters/ground, zero direct harm or XP/gold sharing10
+	Default NEUTRAL_NON_AGGRO edge in pairwise matrix; projectiles and target-locks ignore non-hostiles
+	Neutral Aggro / Hostile
+	Hall of Heroes 2–3 team arenas (Red/Blue/Yellow) where external teams are mutually hostile; neutral shrine NPCs aggro cappers21
+	Town-only Hostile button (level ≥ 9): boots from party, despawns TPs, enforces 10 s WP/TP lock, flags entire target party Red. Asymmetric un-hostile: reverting to Neutral leaves the opponent Hostile until they also revert10
+	Directed relation graph supporting HOSTILE (mutual or one-way) with Town-Sanctuary cooldown invariants
+	Solving Split-Brain and Handoff Races Across Instances
+When two groups simultaneously transfer into a destination map—or when one party tries to instantiate a new copy while another resolves the same mapSeed—a direct-connect game server is vulnerable to split-brain: a network partition or race causes two nodes to assume authority over the same group or instance, permitting divergent writes such as item duplication or conflicting faction flags12. Production MMO clusters eliminate this race by decoupling Connection Servers (holding each client's persistent socket across map transitions) from Game/Instance Servers, coordinated by an Instance Manager issuing monotonic fencing tokens and expiring reservation leases12. Whenever a delayed or partitioned server attempts to commit a transfer with a stale fencing token, the destination instance rejects the write outright12.
+  
+
+Real-World Code 4A: Cross-Map Instance Manager and Directed Faction-Conformance State Machine
+This TypeScript server module implements the complete transfer lifecycle: matching or instantiating a destination map with a Diablo II–style 31-bit deterministic mapSeed31 decoupled from sessionRngSeed9, validating monotonic fencing tokens to defeat split-brain zombie writes12, conforming entering groups under SAME_TEAM_MATCH, NEUTRAL_NON_AGGRO, or NEUTRAL_AGGRO_PVX, and enforcing both Guild Wars' party-versus-alliance skill scoping21 and Diablo II's Town-Sanctuary hostility lock, TP despawn, and asymmetric neutral de-escalation10.
+
+
+
+
+
+
+TypeScript
+// instanceConformanceManager.ts
+export type ConformancePolicy =
+ | "SAME_TEAM_MATCH"      // GW Alliance Battle / D2 Auto-Party (mutual ally)
+ | "NEUTRAL_NON_AGGRO"    // D2 default White coexistence (no harm, no shared XP)
+ | "NEUTRAL_AGGRO_PVX";   // Neutral to allied faction; hostile to opposing/unaligned or asymmetric aggro
+
+export type DirectedRelation =
+ | "ALLY_PARTY"           // Tight squad: shares XP, gold, party-scoped skills & TPs
+ | "ALLY_FACTION"         // Broad team (e.g., GW 12v12): friendly, captures shrines together
+ | "NEUTRAL_NON_AGGRO"    // Cannot target/damage; targeting falls through to monsters/ground
+ | "HOSTILE";             // Can target & damage (may be one-way after asymmetric un-hostile)
+
+export interface GroupDescriptor {
+ groupId: string;
+ memberIds: string[];
+ minMemberLevel: number;
+ factionTag: "KURZICK" | "LUXON" | "UNALIGNED";
+ inTownSanctuary: boolean;
+ hostileLockUntilMs: number;
+ activeTownPortalIds: string[];
+}
+
+export interface ReservationToken {
+ tokenId: string;
+ fencingEpoch: number;     // Monotonically increasing; defeats split-brain zombie writes
+ groupId: string;
+ targetInstanceId: string;
+ expiresAtMs: number;
+}
+
+export interface MapInstance {
+ instanceId: string;
+ mapTemplateId: string;
+ mapSeed31: number;        // D2-style deterministic 31-bit layout seed
+ sessionRngSeed: number;   // Separate per-instance combat/loot RNG seed
+ isPersistentOutpost: boolean;
+ groups: Map<string, GroupDescriptor>;
+ // Directed matrix: relation[observerGroupId][targetGroupId]
+ relations: Map<string, Map<string, DirectedRelation>>;
+ highestAcceptedEpoch: Map<string, number>;
+}
+
+export class CrossMapInstanceManager {
+ private instances = new Map<string, MapInstance>();
+ private globalFencingEpoch = 0;
+
+ private nextSeed31(): number {
+   return (Math.floor(Math.random() * 0x7fffffff) >>> 0) || 1;
+ }
+
+ /**
+  * Matches a conforming open instance or instantiates a fresh seeded map copy.
+  * Mirrors GW Outpost -> Explorable/Alliance Battle and D2 Game Creation.
+  */
+ public reserveCrossMapTransfer(
+   incoming: GroupDescriptor,
+   mapTemplateId: string,
+   policy: ConformancePolicy,
+   nowMs: number,
+   explicitMapSeed?: number
+ ): ReservationToken {
+   if (nowMs < incoming.hostileLockUntilMs) {
+     throw new Error("Transfer blocked: 10-second Diablo II hostility Waypoint/TP lock active.");
+   }
+
+   let target: MapInstance | undefined;
+
+   for (const inst of this.instances.values()) {
+     if (inst.mapTemplateId !== mapTemplateId || inst.isPersistentOutpost) continue;
+     if (explicitMapSeed !== undefined && inst.mapSeed31 !== explicitMapSeed) continue;
+     if (inst.groups.size >= 3) continue; // Cap at 3 groups (GW 3x4 Alliance or HoH 3-team)
+
+     const existing = Array.from(inst.groups.values());
+     const fitsSameTeam =
+       policy === "SAME_TEAM_MATCH" &&
+       existing.every((g) => g.factionTag === incoming.factionTag);
+     const fitsNeutralOrPvx =
+       policy === "NEUTRAL_NON_AGGRO" || policy === "NEUTRAL_AGGRO_PVX";
+
+     if (fitsSameTeam || fitsNeutralOrPvx) {
+       target = inst;
+       break;
+     }
+   }
+
+   if (!target) {
+     const id = `${mapTemplateId}#${++this.globalFencingEpoch}`;
+     target = {
+       instanceId: id,
+       mapTemplateId,
+       mapSeed31: explicitMapSeed ?? this.nextSeed31(),
+       sessionRngSeed: this.nextSeed31(),
+       isPersistentOutpost: false,
+       groups: new Map(),
+       relations: new Map(),
+       highestAcceptedEpoch: new Map(),
+     };
+     this.instances.set(id, target);
+   }
+
+   const epoch = ++this.globalFencingEpoch;
+   return {
+     tokenId: `res_${epoch}_${incoming.groupId}`,
+     fencingEpoch: epoch,
+     groupId: incoming.groupId,
+     targetInstanceId: target.instanceId,
+     expiresAtMs: nowMs + 15_000,
+   };
+ }
+
+ /**
+  * Commits group into target instance using fencing-token validation (anti split-brain)
+  * and populates directed pairwise edges according to the requested conformance policy.
+  */
+ public commitTransfer(
+   token: ReservationToken,
+   incoming: GroupDescriptor,
+   policy: ConformancePolicy,
+   nowMs: number
+ ): MapInstance {
+   const inst = this.instances.get(token.targetInstanceId);
+   if (!inst) throw new Error("Target instance already reclaimed.");
+   if (nowMs > token.expiresAtMs) throw new Error("Reservation lease expired.");
+
+   const prevEpoch = inst.highestAcceptedEpoch.get(incoming.groupId) ?? 0;
+   if (token.fencingEpoch <= prevEpoch) {
+     throw new Error("Stale fencing token rejected (split-brain zombie write prevented).");
+   }
+   inst.highestAcceptedEpoch.set(incoming.groupId, token.fencingEpoch);
+
+   const incomingRow = new Map<string, DirectedRelation>();
+   incomingRow.set(incoming.groupId, "ALLY_PARTY");
+
+   for (const [otherId, otherGroup] of inst.groups.entries()) {
+     const otherRow = inst.relations.get(otherId)!;
+
+     if (policy === "SAME_TEAM_MATCH") {
+       // GW Alliance Battle: separate 4-man parties become ALLY_FACTION (not merged into ALLY_PARTY)
+       incomingRow.set(otherId, "ALLY_FACTION");
+       otherRow.set(incoming.groupId, "ALLY_FACTION");
+     } else if (policy === "NEUTRAL_NON_AGGRO") {
+       // D2 default White: coexist safely without targeting or sharing XP/gold
+       incomingRow.set(otherId, "NEUTRAL_NON_AGGRO");
+       otherRow.set(incoming.groupId, "NEUTRAL_NON_AGGRO");
+     } else {
+       // NEUTRAL_AGGRO_PVX: same faction stays neutral non-aggro; opposing or unaligned aggroes
+       const sameFaction =
+         incoming.factionTag !== "UNALIGNED" && incoming.factionTag === otherGroup.factionTag;
+       const edge: DirectedRelation = sameFaction ? "NEUTRAL_NON_AGGRO" : "HOSTILE";
+       incomingRow.set(otherId, edge);
+       otherRow.set(incoming.groupId, edge);
+     }
+   }
+
+   inst.groups.set(incoming.groupId, incoming);
+   inst.relations.set(incoming.groupId, incomingRow);
+   return inst;
+ }
+
+ /**
+  * Diablo II Hostility Invariant:
+  * - Requires declarer to be in Town Sanctuary and level >= 9 (party kick occurs prior if same squad).
+  * - Despawns declarer's Town Portals and enforces 10-second Waypoint/TP lock.
+  * - Mutual HOSTILE on declaration; clearing back to Neutral is ASYMMETRIC (one-way).
+  */
+ public setHostility(
+   instanceId: string,
+   actorGroupId: string,
+   targetGroupId: string,
+   declareHostile: boolean,
+   nowMs: number
+ ): void {
+   const inst = this.instances.get(instanceId);
+   if (!inst) throw new Error("Instance not found.");
+   const actor = inst.groups.get(actorGroupId);
+   const target = inst.groups.get(targetGroupId);
+   if (!actor || !target) throw new Error("Group not in instance.");
+
+   if (declareHostile) {
+     if (!actor.inTownSanctuary) {
+       throw new Error("Hostility can only be declared while in Town Sanctuary.");
+     }
+     if (actor.minMemberLevel < 9) {
+       throw new Error("Characters below level 9 cannot declare hostility.");
+     }
+     actor.activeTownPortalIds = [];            // Despawn actor's TPs
+     actor.hostileLockUntilMs = nowMs + 10_000; // 10-second Waypoint/TP exit lock
+
+     // Mutual hostility applied to entire target party
+     inst.relations.get(actorGroupId)!.set(targetGroupId, "HOSTILE");
+     inst.relations.get(targetGroupId)!.set(actorGroupId, "HOSTILE");
+   } else {
+     // ASYMMETRIC NEUTRAL-AGGRO: actor drops to Neutral, but target REMAINS Hostile to actor
+     // until target explicitly clears hostility as well.
+     inst.relations.get(actorGroupId)!.set(targetGroupId, "NEUTRAL_NON_AGGRO");
+   }
+ }
+
+ /** Evaluates directed combat permission (respecting asymmetric neutral-aggro and Town Sanctuary). */
+ public canAttack(instanceId: string, attackerGroupId: string, defenderGroupId: string): boolean {
+   const inst = this.instances.get(instanceId);
+   if (!inst || inst.isPersistentOutpost) return false;
+   const defender = inst.groups.get(defenderGroupId);
+   if (!defender || defender.inTownSanctuary) return false;
+   return inst.relations.get(attackerGroupId)?.get(defenderGroupId) === "HOSTILE";
+ }
+
+ /** Ephemeral cleanup: discard non-outpost instance once last group departs (GW invariant). */
+ public removeGroup(instanceId: string, groupId: string): boolean {
+   const inst = this.instances.get(instanceId);
+   if (!inst) return false;
+   inst.groups.delete(groupId);
+   inst.relations.delete(groupId);
+   for (const row of inst.relations.values()) row.delete(groupId);
+   if (!inst.isPersistentOutpost && inst.groups.size === 0) {
+     this.instances.delete(instanceId);
+     return true;
+   }
+   return false;
+ }
+}
+
+Integrating All Four Layers Into a Single Runtime Loop
+Wiring these four modules together cleanly separates real-time audio I/O, terminal reconciliation, GPU frame pacing, and distributed instance state:
+1. Emulator & Acoustic Bus Layer: Run bizhawk_machina_producer.lua on the console VBlank to push 32-byte delta slots into the named mmap ring buffer, and run MachinaTelecommsBus in a dedicated Python process locked to 48,000 Hz (blocksize=256, 16.00 ms 3-buffer VB-Audio pipe) routing Server B traffic over a PCM, G.722, or fullband Opus-CELT channel1.
+2. CLI & HUD Layer: Drive local ASCII Snake, Pong, and Kirby Dance views through TerminalCellDiffRenderer (DEC Mode 2026 atomic flushes plus 20-byte MSG_CLI_DIFF bursts), and run MachinaTelemetryHUD in React + Ink for bank switching, SNR diagnostics, and Ventrilo Server A phonetic alerts3.
+3. 3D Horizon & Portal Layer (kirbyRepo): Render foreground level geometry first, execute the GLSL clipPos.xyww / GL_LEQUAL Doom moving-horizon skybox pass last54, and integrate applyLengyelObliqueNearPlane, the SM64 ripple and bifocal Bayer-dither shaders, and updateRegionWithHeuristicSleep (maxBounces = 12, 4.0 ms frame budget, analytical skip above 512 ticks) into PortalCanvas.tsx, Overworld3DStage.tsx, and multiplayerEngine.ts2.
+4. Instance & Conformance Layer: Whenever a party crosses a Mario 64–style portal aperture or exits a persistent Outpost/Town Sanctuary, invoke CrossMapInstanceManager.reserveCrossMapTransfer() and commitTransfer() over the persistent Connection Server so the target map preserves mapSeed31, rejects stale fencing epochs, and enforces SAME_TEAM_MATCH, NEUTRAL_NON_AGGRO, or NEUTRAL_AGGRO_PVX across every group inside the instance9.
+Works cited
+1. https://drive.google.com/open?id=1uOAyJiQckBGf7AhbvQ5RMgM6waLZDWSfkWyWNpUumfs
+2. https://drive.google.com/open?id=1g6qzDarIOQpKnj-6nECsXeEq--Sib1RiHRVsR9dHMAQ
+3. unknown_url
+4. Client-Side Prediction and Server Reconciliation - Gabriel Gambetta, https://www.gabrielgambetta.com/client-side-prediction-server-reconciliation.html
+5. Ink: React as a CLI Rendering Engine - Florian Narr, https://www.codeline.co/thoughts/repo-review/2025/ink-react-for-cli-apps
+6. DEC Private Modes — Blessed 1.24.0 documentation, https://blessed.readthedocs.io/en/1.24/dec_modes.html
+7. CellState: a React terminal renderer built on the approach behind, https://www.reddit.com/r/reactjs/comments/1rwj1hx/cellstate_a_react_terminal_renderer_built_on_the/
+8. https://terathon.com/lengyel/Lengyel-Oblique.pdf
+9. Explain to me: seed in d2 : r/Diablo - Reddit, https://www.reddit.com/r/Diablo/comments/1xbly7g/explain_to_me_seed_in_d2/
+10. Basics: Parties - The Arreat Summit - Battle.net, https://classic.battle.net/diablo2exp/basics/parties.shtml
+11. The Arreat Summit - Basics: Player vs. Player - Battle.net, https://classic.battle.net/diablo2exp/basics/pvp.shtml
+12. Split-Brain in Distributed Systems Explained: Causes, Detection, https://medium.com/@abhilashgowdru.p/split-brain-in-distributed-systems-explained-causes-detection-prevention-and-best-practices-97495f8494ca
+13. Designing an MMO - Server Architecture - Field Journal, https://jonwinsley.com/notes/designing-mmo-server-architecture
+14. Opus Codec, https://opus-codec.org/
+15. Opus: the mandatory WebRTC audio codec explained - BlogGeek.me, https://bloggeek.me/webrtcglossary/opus/
+16. Does dial-up fit the topic? : r/amateurradio - Reddit, https://www.reddit.com/r/amateurradio/comments/982aca/does_dialup_fit_the_topic/
+17. RPi for seamless Portable & Fixed Ops - David Adriaanse, https://davidadriaanse.com/?p=292
+18. Explorable area - Guild Wars Wiki (GWW), https://wiki.guildwars.com/wiki/Explorable_area
+19. What Guild Wars 1's Instanced World Taught Level Designers, https://medium.com/@Jamesroha/what-guild-wars-1s-instanced-world-taught-level-designers-e059720e121d
+20. HandmadeCon 2015 interview transcript - Code of Honor, https://www.codeofhonor.com/blog/handmadecon-2015-interview-transcript/
+21. Alliance Battles - Guild Wars Wiki (GWW), https://wiki.guildwars.com/wiki/Alliance_Battles
+22. The Hall of Heroes (arena) - Guild Wars Wiki (GWW), https://wiki.guildwars.com/wiki/The_Hall_of_Heroes_(arena)
+23. High-Performance Inter-Process Communication Between C and, https://rafalkwasny.com/message-queue-c-python-lmax-disruptor
+24. Zero-Copy IPC in Embedded Linux Using Shared Memory Ring, https://medium.com/embedworld/zero-copy-ipc-in-embedded-linux-using-shared-memory-ring-buffers-417e93ba42bd
+25. Beyond FFI: Zero-Copy IPC with Rust and Lock-Free Ring-Buffers, https://dev.to/rafacalderon/beyond-ffi-zero-copy-ipc-with-rust-and-lock-free-ring-buffers-3kcp
+26. multiprocessing.shared_memory — Shared memory for direct, https://docs.python.org/3/library/multiprocessing.shared_memory.html
+27. What's the difference between "mmap.mmap" and "tempfile, https://stackoverflow.com/questions/77335764/whats-the-difference-between-mmap-mmap-and-tempfile-spooledtemporaryfile-in
+28. VB-AUDIO CABLE - Reference Manual, https://vb-audio.com/Cable/VBCABLE_ReferenceManual.pdf
+29. Configuring VB-CABLE Latency Settings | PDF | Computing - Scribd, https://www.scribd.com/document/457608040/VBCABLE-SystemSettings
+30. VOCAL's Embedded Software Modules, https://vocal.com/software-modules/embedded-software-modules/
+31. RFC 6716: Definition of the Opus Audio Codec, https://www.rfc-editor.org/info/rfc6716/
+32. FSK Demodulation and Bit String Extraction: A Python-Centric, https://arxiv.org/html/2402.17777v1
+33. Fast-Paced Multiplayer (Part III): Entity Interpolation - Gabriel Gambetta, https://www.gabrielgambetta.com/entity-interpolation.html
+34. pokebot-bizhawk/pokebot.lua at main - GitHub, https://github.com/40Cakes/pokebot-bizhawk/blob/main/pokebot.lua
+35. How to Write Lua Scripts for Video Games with the BizHawk Emulator, https://www.twilio.com/en-us/blog/developers/tutorials/building-blocks/how-to-write-lua-scripts-for-video-games-with-the-bizhawk-emulator
+36. bizhook - PyPI, https://pypi.org/project/bizhook/
+37. Play and Record Sound with Python, https://python-sounddevice.readthedocs.io/en/0.1.0/
+38. Streams using NumPy Arrays - Python sounddevice - Read the Docs, https://python-sounddevice.readthedocs.io/en/latest/api/streams.html
+39. ansi package - github.com/charmbracelet/x/ansi - Go Packages, https://pkg.go.dev/github.com/charmbracelet/x/ansi
+40. Components & Screens | sachin7x/claude-code-source-code-full, https://deepwiki.com/sachin7x/claude-code-source-code-full/3.2-components-and-screens
+41. curses — Terminal handling for character-cell displays — Python, https://docs.python.org/3/library/curses.html
+42. curs_refresh 3x - MIT, https://web.mit.edu/barnowl/src/ncurses/ncurses-5.4/doc/html/man/curs_refresh.3x.html
+43. Manipulating window data with curses - IBM, https://www.ibm.com/docs/zh-tw/aix/7.2.0?topic=library-manipulating-window-data-curses
+44. Curses Programming with Python - IronPython 2.7.2b1 documentation, https://ironpython-test.readthedocs.io/en/latest/howto/curses.html
+45. Introduction to the curses Library in Python: Text-Based Interfaces, https://hyperskill.org/blog/post/introduction-to-the-curses-library-in-python-text-based-interfaces
+46. textual/src/textual/_compositor.py at main - GitHub, https://github.com/Textualize/textual/blob/main/src/textual/_compositor.py
+47. Textual (Python) - Sparkles, https://sparkles-docs.pages.dev/research/tui-libraries/textual
+48. How we built a terminal interface for our conference using React, https://www.twilio.com/en-us/blog/developers/building-conference-cli-in-react
+49. Scrolling Skies - Page 2 - Welcome to the ZDoom Forums!, https://forum.zdoom.org/viewtopic.php?t=6982&start=15
+50. DOOM/linuxdoom-1.10/r_plane.c at master · id-Software ... - GitHub, https://github.com/id-Software/DOOM/blob/master/linuxdoom-1.10/r_plane.c
+51. 26 Rendering: Sky Map – Introduction to the Doom Repository, https://bookdown.org/robertness/doom_tour/7_10_rendering_sky_map.html
+52. Noobish question - How do I make a sky-texture linedef?, https://forum.zdoom.org/viewtopic.php?t=7217
+53. Boom Transfer Tall Skies Bug - Welcome to the ZDoom Forums!, https://forum.zdoom.org/viewtopic.php?t=58934
+54. Cubemaps - Computer Graphics II, https://vis.uni-jena.de/Lecture/ComputerGraphics2/Lec4_Cubemaps.pdf
+55. OpenGL optimizing skybox rendering - Stack Overflow, https://stackoverflow.com/questions/58695670/opengl-optimizing-skybox-rendering
+56. Cubemaps - LearnOpenGL, https://learnopengl.com/Advanced-OpenGL/Cubemaps
+57. Do the paintings actually ripple? - YouTube, https://www.youtube.com/watch?v=COCL3Zv-qLY
+58. Super Mario 64 Source: Globals, https://mountainflaw.github.io/doxygen/globals_p.html
+59. Rendering recursive portals with OpenGL | Thomas Rinsma, https://th0mas.nl/2013/05/19/rendering-recursive-portals-with-opengl/
+60. Portal View/Projection Matrix near plane, https://gamedev.stackexchange.com/questions/43254/portal-view-projection-matrix-near-plane
+61. Creating portals in three.js - Medium, https://medium.com/machine-words/creating-portals-in-three-js-944c4f7104ec
+62. Created portal_mirror_heuristics_poc.html I crea..., https://drive.google.com/open?id=1E0sVwqWO59hNoa91cUZ0z67GsTlPr2Gfucx8PJ1CUno
+63. Multiplayer - Diablo Wiki, https://diablo2.diablowiki.net/Multiplayer
+64. HC hostile, why is this still a thing? - Blizzard Forums, https://us.forums.blizzard.com/en/d2r/t/hc-hostile-why-is-this-still-a-thing/33804
+65. Cross-Realm Zones for MMO Server Load and Interaction, https://eureka.patsnap.com/triz-case/cross-realm-zones-mmo-server-load
+66. emmericp/diablo2-maps: Map renderer and seed finder for Diablo II, https://github.com/emmericp/diablo2-maps
+67. Finding the Map Seed in Diablo II: Resurrected - Noobient, https://noobient.com/2025/11/21/finding-the-map-seed-in-diablo-ii-resurrected/
+68. Some information on -seed command line function...(advanced), https://d2mods.info/forum/viewtopic.php?t=17408
+69. I figured out the RNG in Diablo II to build a legal maphack - YouTube, https://www.youtube.com/watch?v=x9xrfeqlT40
+70. How is the PVP in D2 : r/diablo2 - Reddit, https://www.reddit.com/r/diablo2/comments/mtg2um/how_is_the_pvp_in_d2/
+71. How does hostility work in this game? (PvP) - diablo2.io, https://diablo2.io/forums/how-does-hostility-work-in-this-game-pvp-t681509.html
+72. What Is Split-Brain in Distributed Systems? - Redisson PRO, https://redisson.pro/glossary/split-brain.html

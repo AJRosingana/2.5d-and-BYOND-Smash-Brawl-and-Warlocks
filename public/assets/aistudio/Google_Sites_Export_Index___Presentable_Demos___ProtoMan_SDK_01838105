@@ -1,0 +1,62 @@
+﻿Google Sites Export Index — Presentable Demos & ProtoMan SDK
+Export Folder: GoogleSites-Ready-Exports
+
+
+All files below are single-file, self-contained HTML demos ready to paste directly into Google Sites (Insert → Embed → Embed code) or link from a Google Sites showcase page. No private .env files or API keys are included.
+Presentable Single-File Demos
+Project
+	Category
+	Size
+	Google Drive Link
+	Snake Pong Flat-Screen Portal (Three.js)
+	Game / Telemetry
+	42.8 KB
+	Open HTML
+	Forte Star-Collector (ProtoMan SDK Demo)
+	SDK Derivation Demo
+	7.9 KB
+	Open HTML
+	Gravity-Buoyancy Engine Sandbox
+	Physics Simulator
+	26.0 KB
+	Open HTML
+	Micro-Tidal Energy Explorer
+	Energy Simulator
+	30.7 KB
+	Open HTML
+	World of AAAA — Cybernetic AI Fractals
+	Interactive Art / AI
+	105.2 KB
+	Open HTML
+	Kirby Celestial Sanctuary 3D
+	3D Web Experience
+	29.6 KB
+	Open HTML
+	Kirby Mega-Swarm & Copy Ability Nexus
+	Interactive Sandbox
+	50.5 KB
+	Open HTML
+	Route B Minion Swarm 3D Platters
+	3D Simulation
+	20.7 KB
+	Open HTML
+	Multimodal Compression Agent Mesh Arena
+	Interactive Arena
+	170.3 KB
+	Open HTML
+	Minion Subsumption Mesh Client
+	Distributed Sim
+	24.4 KB
+	Open HTML
+	PixXL Map Engine
+	Map Renderer
+	63.3 KB
+	Open HTML
+	Multi-File Apps (Served Live via pixxl-portal on :8088)
+* wordWord wordSearch: /wordsearch/index.html (8-directional map generator + Phase 2 L4D2/Diablo II Director spec)
+* dimDivDom Matrix Controller: /projects/dimDivDom/index.html (CRT Phosphor matrix controller)
+* ProtoMan → Forte SDK: /protoman_sdk/portal_core.js + /protoman_sdk/forte_minimal_demo.html + README.md (with 15% up / 15% down educational reciprocity notice)
+How to Embed in Google Sites
+1. Open any HTML link above and copy its source (or download from the export folder).
+2. In Google Sites, click Insert → Embed → Embed code and paste the HTML directly for a full interactive widget.
+3. Alternatively, link cards in Google Sites directly to your live pixxl-portal (:8088) or hosted Pages URL.

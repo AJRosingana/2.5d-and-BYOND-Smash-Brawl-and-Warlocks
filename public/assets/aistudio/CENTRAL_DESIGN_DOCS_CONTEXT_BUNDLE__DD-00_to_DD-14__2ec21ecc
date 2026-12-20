@@ -1,0 +1,276 @@
+﻿CENTRAL_DESIGN_DOCS_CONTEXT_BUNDLE (DD-00 to DD-14)
+Context Specification Note: Single-file master context rollup of all Central Design Documents retrieved from /00_Central_Design_Docs (Suite v0.43, Zero-Quota Local-First Architecture). Formatted for single-click attachment and complete structural alignment within Google AI Studio context windows.
+DD-00: Modular Factor Composites & Diagonal Efficiency Swaps
+Architectural Purpose
+Establishes a decoupled orthogonal engine structure across 5 strictly isolated factor interfaces:
+
+
+* F1 Spatial Kernel: Discrete integer coordinates, collision maps, topology, jump elevations, and boundary vectors.
+* F2 Decision & Pacing: Active Time Battle (ATB) loops, AI director intensity governors, cadence meters, and state-machine transitions.
+* F3 Input & Haptics: Zero-GC bitmasks, hardware event drivers, debouncing buffers, and haptic feedback pulses.
+* F4 Transport & Persistence: Binary wire serialization, IPC ring buffers, stream broadcasting, and file storage.
+* F5 Optical / Render Surface: TTY ANSI buffers, Canvas 2D overlays, WebGL/ThreeJS scenes, and compositor blits.
+Factor Composite Reference Matrix
+Factor Interface
+	Snake Pong Portal
+	2.5D Discrete Tactics
+	wordWord wordSearch v2
+	DOS Dual-Index Shuffle
+	Forte Minimal SDK Demo
+	F1 Spatial
+	Dual-grid portal wrapping
+	Integer 2.5D isometric grid
+	Infinite 12x12 chunk platter
+	Flat array memory ledger
+	Fixed single-tile test cell
+	F2 Decision
+	Tick scheduler (60 Hz)
+	Turnless ATB 2->3 autocast
+	L4D2 dynamic wave director
+	Linear step sequencer
+	Unit-test state machine
+	F3 Input
+	Dual WASD / Arrow mapping
+	128-bit NKRO bitmask buffer
+	Pointer swipe / drag ribbon
+	TTY raw scan codes
+	Synthetic event injector
+	F4 Transport
+	Stateless UDP broadcast
+	WebSocket mesh + Machina IPC
+	SSE stream + JSON-RPC HTTP
+	Disk MMF ring buffer
+	Zero-copy local loopback
+	F5 Optical
+	Split Canvas2D retro CRT
+	WebGL bifocal DoF + sprites
+	SVG / Canvas ribbon blitter
+	80x24 ANSI text console
+	Headless pixel-state stub
+	Diagonal Efficiency Swap Policy
+1. 90% Compute Ceiling (effScale = lowFloor / currentAlloc): When frame budgets breach the 90% threshold, the pipeline automatically forces an optical downgrade (ThreeJS -> Canvas2D -> ANSI TTY) or engages TurboCatchupClock (0x sleep / 32x bounded catch-up processing <= 4.0 ms/frame).
+2. Zero-Scrub State Passdowns: State transitions utilize strictly versioned plain JSON payloads (schemaVersion) or fixed-layout binary slots (MachinaRingBuffer), validated in-flight via CRC-16/CCITT and on disk via SHA-256 integrity trees.
+3. Single-Pass Event Contracts: Interactions execute via non-allocating single-pass hooks (onExit, onEnter, onBumped, onClimb, onLandedOn) evaluated on discrete integer coordinates with 4-bit directional masks (North = 1, East = 2, South = 4, West = 8).
+DD-01: 2.5D Discrete-Tile Tactics Engine
+Core Spatial Invariants
+* Directional Quadrant Edge Walls: Tile perimeters enforce enter/exit bitmasks (N=1, E=2, S=4, W=8). Movement validation assesses source onExit against destination onEnter in a single bitwise operation.
+* Ally 2-on-1 Tile Share & Displacement: Friendly units can co-occupy a single tile rendered with a deterministic +/-11px spatial screen offset. Initiating a second directional press executes an ally Shove; hostile units cannot share tiles and receive an immediate Knockback (-12 HP) or Wall-Slam impact (-18 HP).
+* Compass-Warped O(1) Tree Transparency: Forest tiles compute visual occlusion using radial compass transforms locked to 4 orthogonal camera angles (0°, 90°, 180°, 270°), swapping opacity lookup indices in $O(1)$ time without geometric raycasting.
+Jump Shadow & Emulated Pixel-Z
+* Vertical Lift Physics: Invoking jump() anchors the shadow coordinate at HEIGHTS[y][x] while elevating the unit sprite along an emulated vertical axis (emulatedPixelZ = airZ * 26).
+* Ledge Climbing (onClimb): Reaching airZ >= 0.75 against an adjacent elevated parapet or cliff face (dh <= 3) executes onClimb(), mounting the ledge instantly without transition lag.
+* Vertical Landings (onLandedOn):
+   * Ally Springboard: Landing on a friendly unit resets airZ = 1.65 and increments springCombo (x2..xN).
+   * Enemy Head-Stomp: Landing on an adversary executes a stomp attack dealing - (22 + springCombo * 6) HP and applies a 1-tile radial rebound.
+Coordinate-Emulated Bump & Knockback Physics (WC3 Warlock Mind)
+* Discrete Impulse Queue: Displaced units push impulse payloads into unit.impulse, executing a single discrete integer step per ~105 ms physical tick.
+* Momentum Transfer: Implements billiard-ball domino chain resolutions: impacting an obstacle redirects vector forces along the nearest unblocked orthogonal tile.
+* Ring-Out Hazards: Displacing units beyond perimeter boundaries or into unmeshed lava cells triggers Warlock Lava Ring-Out, inflicting an immediate -14 HP penalty and setting knockback damping to zero.
+DD-02: State-of-Machina Telemetry, Binary Framing & Mesh Transport
+Wire Protocol Framing
+Telemetry frames maintain a strictly packed 9-byte envelope guarded by an appended CRC-16/CCITT polynomial (poly 0x1021, initialization 0xFFFF):
+
+
+[0x55 0x55 Preamble][0xAA 0x55 Sync][msg_type:u8][seq:u8][len:u8][payload:0..255 B][crc16:u16 BE]
+Typed Message IDs
+Message ID
+	Identifier
+	Payload Size
+	Target Bandwidth & Protocol Objective
+	0x01
+	MSG_SNAKE_DELTA
+	6 Bytes
+	Discrete position delta, head heading, apple coordinate
+	0x02
+	MSG_PONG_STATE
+	13 Bytes
+	Paddle vectors, ball integer coords, spin, wall clock. 21 Bytes framed; streams alongside 16 kbps Speex voice over 56k dial-up / DSL links
+	0x03
+	MSG_KIRBY_DANCE
+	5 Bytes
+	ASCII choreography frames, animation cycle counters
+	0x04
+	MSG_CLI_DIFF
+	4 * N Bytes
+	Run-length encoded differential terminal screen cells
+	Hot-Swappable Transport Implementations
+* MachinaRingBuffer: Shared-memory 64-slot x 32-byte Single-Producer Single-Consumer (SPSC) lockless memory-mapped buffer hosted at /dev/shm/machina_state_bus_v1.mmf.
+* PureCPFSKModem: 48 kHz continuous-phase 4-FSK acoustic software modem transmitting 4800/9600 bps over standard audio cables, VB-Audio Cable, or Ventrilo voice streams.
+* Stateless UDP: Low-overhead datagram synchronization over --udp-peer for high-frequency LAN discovery.
+* HTTP SSE & REST Control: Real-time push via /api/stream coupled with synchronous atomic input via POST /api/control hosted on ports :8088 and :8765.
+* RFC 6455 WebSocket Mesh: Bi-directional mesh relay hosted at ws://:8766 (nexus_state_bus).
+* BroadcastChannel: In-browser zero-overhead tab synchronization via new BroadcastChannel('nexus_state_bus').
+DD-03: Turnless Shared Platter & L4D2/Diablo II Chunk Director
+Turnless Shared Platter Architecture
+* Non-Blocking Shared Surface: Eliminates turn locks and synchronization waits. Clients pull continuous delta states via GET /api/wordsearch/stream (SSE) and commit path vectors via POST /api/wordsearch/stroke.
+* Visual Additive Blending: Concurrent player strokes render as layered, translucent additive ribbons to prevent canvas obscuration.
+* Freeform Scoring System: Implements arbitrary, multi-tiered contextual rewards:
+   * +42 Mind-Meld Bonus (simultaneous intersecting selection)
+   * +1,000 Gravity Defiance Points (non-standard reverse-diagonal ascents)
+   * +777 Serendipity Award (unlisted lexicon match discovered during combat runs)
+Infinite Chunked Platter & L4D2 Dynamic Director
+* Spatial Chunk Indexing: 12x12 discrete character matrices dynamically allocated and stitched across coordinate boundaries keyed by (cx, cy).
+* Adaptive Wave Cycle Management: Tracks real-time input metrics (completed words per minute, connected concurrent actors, overlap density, cursor dwell latency) through a 3-state cyclical director:
+
+
+[BUILD_UP] --------> [PEAK_SWARM] --------> [RELAX]
+  Pacing climbs        High density,          Dwell pause,
+  lexicon shifts       spawn rushes           lexicon cools
+DD-04: Bifocal Optics, Zero-Copy FBO, Proxima+Relativity DoF & 90% Compute Governor
+ES Module Architecture
+The visual engine is modularized into 5 discrete scripts:
+
+
+* render_bridge.mjs: Manages optical pipeline contexts across WebGL, Canvas2D, and ANSI surfaces.
+* optics_shader.mjs: Compiles screen-space blur, Depth of Field (DoF), and color grading passes.
+* director_waves.mjs: Computes intensity pacing curves and triggers visual swarm indicators.
+* gambit_npc.mjs: Executes non-player tactical pathfinding and spatial state resolutions.
+* zero_copy_fbo.mjs: Allocates, flips, and reads frame-buffer backings without CPU-bound copies.
+Optical & Compute Invariants
+* Single-File Parity: Retains full standalone compatibility with embedded Google Sites sandboxes.
+* SMT-Aware CPU Estimation: Dynamically scales hardware thread capacity via:
+
+
+$$\text{effectiveCoreEquiv} = \text{physicalCores} \times \left(1 + (\text{smtRatio} - 1) \times 0.28\right)$$
+
+
+* Fragment Clamping: Optical shaders clamp fragment alpha values strictly between 0.08 and 0.48.
+* Refresh-Aware Dithering: Applies static Bayer 4x4 matrices when display refresh is <= 90 Hz; activates temporal checkerboard dithering when display exceeds > 90 Hz.
+* GPU Pixel-State Register: Leverages an off-screen corner 16x16 px RGBA frame sector representing 256 state registers (1,024 bytes) for zero-latency frame-to-frame feedback.
+* Troop Kinematics: Supports flocking behaviors switching between FIELD_FOLLOW and TOWN_SCATTER.
+* Zero Runtime Allocations: Disallows live LLM inference overhead inside primary render loops (0 Hz runtime allocation).
+DD-05: Universal 2->3 Autocast Baseline & Zero-GC NKRO SDK
+Universal 2->3 Autocast Invariant ("Visible = Castable")
+* Three-Pip Resource Meter: Continuous Active Time Battle (ATB) meters charge continuously toward 100% per pip tier.
+* Tier 2/3 (Armed Manual State): Upon attaining 2/3 charge, the action card/button arms instantly, displaying a gold edge halo with two active pips. It is fully responsive to manual triggers with zero server validation delays.
+* Tier 3/3 (Automatic Self-Actuation): If manual activation does not occur before reaching 3/3 capacity, the engine autocasts the ability immediately. The meter settles back to the 2/3 boundary, preserving momentum.
+* Audit Trail Dispatch: Every execution automatically generates an immutable telemetry record:
+
+
+{
+  "id": "ability_cast_slug",
+  "castAtMs": 1711929600105,
+  "readyAtMs": 1711929598200,
+  "baseCooldownMs": 3000
+}
+Zero-GC NKRO Input Subsystem
+* Bitmask Architecture: Consolidates 128 discrete keys into an allocation-free Uint32Array(4) bitmask ($O(1)$ read and write performance).
+* Jitter Rejection: Bypasses browser keyboard repeat buffers (e.repeat), routing input directly to bitwise states.
+* Micro-Haptic Confirmation: Dispatches localized tactile confirmation pulses (navigator.vibrate(8)) upon state transitions.
+DD-06: Zero-Auth Edge MCP Gateway & Non-Boolean Identity Scoring
+Gateway Architecture
+* Lightweight Transport: Embeds a streamable JSON-RPC 2.0 /mcp interface directly into pixxl_portal_hub.py listening on :8088.
+* Zero-Expose Bridging: Exposes local endpoints securely to external agents utilizing Tailscale Serve and Funnel proxies without hardcoded public secrets.
+Non-Boolean Identity Scoring
+Dynamic authorization drops binary access checks in favor of a weighted confidence score $S$:
+
+
+$$S = \sum (w_i \times s_i)$$
+
+
+Vector Component
+	Weight ($w_i$)
+	Evaluation Criteria
+	Network Origin
+	0.35
+	Tailscale tailnet subnet verification, local IPC socket loopback
+	Session Continuity
+	0.25
+	Monotonic counter sequence tracking, non-colliding socket lifespan
+	Cadence & Rate
+	0.20
+	Standard human-machine boundary frequency, jitter distribution
+	Shared Proof
+	0.20
+	Ephemeral cryptographic token handshake (optional)
+	Permission Tiers
+* T0 Public Read-Only ($0.00 \le S \le 0.34$): Ping responses and unindexed health manifests.
+* T1 Telemetry Read ($0.35 \le S \le 0.69$): Real-time monitoring metrics, telemetry streams, and platter views.
+* T2 Interactive Control ($0.70 \le S \le 0.89$): Standard player interaction, move commits, and ability firing.
+* T3 Local Admin/Sync ($0.90 \le S \le 1.00$): Disk persistence synchronization, configuration mutations, and process recycling.
+DD-07: OS-Level Raw NKRO, Dual Joy-Con HID & Z-Depth Transparent Overlay
+Unified Input Bridging
+Binds low-level OS event drivers directly into the universal 128-bit Uint32Array(4) array and mirrors updates lock-free to MachinaRingBuffer:
+
+
+* Linux evdev: Direct /dev/input/event* file descriptor event loop parsing.
+* Dual Joy-Con HID: Native hidapi connection handling L+R units running standard 60 Hz 0x30 reports alongside bidirectional 0x10 sub-command HD Rumble updates.
+* Browser Driver: Hardware-event hooks via the zero-allocation ZeroGCNKROBridge.
+Click-Through Transparent Overlay Engine
+Maintains an always-on-top, click-through HUD across heterogeneous window managers:
+
+
+* Windows 11: Win32 API styles WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOPMOST.
+* Linux Wayland: Dedicated shell surfaces using zwlr_layer_shell_v1 on overlay layers.
+* Android (Pixel 9 Pro XL): System alert windows (TYPE_APPLICATION_OVERLAY) driven by AGSL / GLES 3.2 shaders executing dither_swap_pass.glsl.
+* Watchdog Protection: Enforces a 500 ms frame-stall failsafe that automatically drops click-through locks if the render loop freezes.
+DD-08: Two-Train Moving Platform & Rail-Loop State Machine
+Closed Rail Topology
+Movement follows a continuous closed coordinate loop: railLoop[(idx) % N].
+
+
+[Station A: West] ===== Train 01 ===== [Station B: East]
+        ^                                      |
+        |============= Train 02 ============= v
+Safety & Boarding State Machine
+* Minimum Separation Lock: Tracks discrete integer indices for each train carriage, enforcing an invariant headway gap of >= 2 unoccupied track tiles.
+* Atomic Boarding Transitions: Boarding and disembarking bind to DD-01 spatial hooks:
+   * Entering an occupied train tile binds the entity via onEnter(), setting dynamic parent coordinates.
+   * Train departures translate cargo coordinates without triggering re-entry collisions.
+   * Departure at arrival halts executes onExit(), restoring world-space spatial tracking.
+* Timetable Integration: Train schedules coordinate through DD-05 ATB meters, running automatic departure sequences on 2->3 cycles.
+DD-09: Kirby Ecosystem Cross-Platform TTY/Web Parity & Relic Vulcanization
+Cross-Platform Console Abstraction
+* Platform Branching: Windows terminal modules (msvcrt) remain strictly guarded behind runtime checks (os.name == 'nt').
+* POSIX TTY Engine: Deploys raw termios cbreak modes paired with non-blocking select.select pipelines across Linux terminal environments on Pixel 9 Pro XL.
+* High-Efficiency TTY Blitter: Drives an 80x24 character terminal canvas using ESC[H cursor rewrites to eliminate visual screen tearing.
+Web Synchronization & Persistence
+* HTTP Bridge: Synchronizes terminal actions to the web visualizer via calls to POST /api/kirby/paint.
+* Deterministic Relic Vulcanization: Compiles transient canvas state arrays into persistent canonical JSON structures validated through SHA-256 integrity digests before persisting to disk.
+DD-10: Pixel 9 Pro XL Debian Terminal Mesh, Portal Hub & Integrity Sync Pipeline
+Port Configuration & Architecture
+Port
+	Protocol
+	Binding Daemon
+	Purpose
+	:8088
+	HTTP / SSE
+	pixxl_portal_hub.py
+	Local and LAN web application hub, MCP gateway
+	:8766
+	WebSocket
+	nexus_state_bus
+	Low-latency binary state mesh multiplexer
+	:8765
+	SSE / UDP
+	agy-portal
+	Cross-device game telemetry and legacy broadcast
+	Local-First Integrity Pipeline
+* Zero-Quota Gatekeepers: Enforces local compile verification via node --check and python3 -m py_compile prior to committing state changes.
+* SHA-256 Manifest Verification: Evaluates files against verify_integrity.py digests, rejecting unhashed or out-of-sequence updates.
+* In-Place Sync: Directly maps the Debian environment into Google Drive and GitHub workspaces using non-destructive file operations.
+DD-11 & DD-12: Active Prioritization Tree (X#++), Version 0.X# Numbering & Proactive Scaffolding
+Monotonic Versioning & Task Trees
+* Version Invariant: Primary version identifier remains locked at 0 (v0.43 Local-First Architecture).
+* Non-Destructive Task Tree Expansion (X#++): Tasks expand downward monotonically without mutating historical identifiers:
+   * T1 (Cloud/Repo Tier): Core specifications, CI manifests, schema definitions, and cloud sync pipelines.
+   * T2 (Pixel 9 Pro XL Hardware Tier): On-device execution, evdev mappings, display framebuffers, and modem audio bridging.
+   * T3 (Queued Expansion Tier): Experimental modules, asset transformations, and planned factor swaps.
+Proactive Scaffolding Engine
+* Four-Quadrant Interactive Showcase (quadrant_showcase_hub.html): Ships complete, testable scaffold implementations containing working mocks across all 4 operational profiles.
+* Self-Actuation: Integrates DD-05 2->3 autocast execution directly into background queue resolution tasks.
+DD-13 & DD-14: Two-Stage Drive Recon Scout & Copy-Only Restructure Bundler
+Two-Stage Drive Recon Scout (DD-13)
+* Stage 0 Fast Metadata Recon: Executes shallow metadata traversal without content body parsing ($0$ LLM token overhead).
+* Delta Manifest Caching: Evaluates file headers against an internal cache indexing modifiedTimeUtc and md5Checksum.
+* Apps Script Time-Slice Protection: Tracks wall-clock execution limits, auto-pausing and snapshotting traversal progress at 75% elapsed runtime (270 seconds of maximum 360-second quota window).
+Copy-Only Restructure Bundler (DD-14)
+* Non-Destructive File Movement: Enforces strict copy-only mechanics. Original files are never moved, renamed in place, or deleted.
+* Three-Phase Restructure Gate:
+
+
+[PROPOSED] ------------> [STAGED] ------------> [APPROVED]
+ Scan and generate         Verify targets         Final dry-run check,
+ target matrix             Zero collisions        atomic copy write
+
+* Integrity Validation: Every completed copy undergoes MD5 and exact byte-size validation against source manifests before task closure. Destructive filesystem verbs (rm, unlink, mv) are explicitly forbidden.
