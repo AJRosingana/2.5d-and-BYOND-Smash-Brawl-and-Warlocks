@@ -5,6 +5,10 @@ import {
 } from './interactionHandlers';
 import { warlockProfiler } from './perfProfiler';
 import {
+  BakedSpatialGrid,
+  buildFractureSegments,
+} from './spatialGrid';
+import {
   ArenaCareerStats,
   ArenaPresetId,
   ArenaTile,
@@ -21,6 +25,7 @@ import {
   RailTrain,
   SpellSlot,
   SubSlot,
+  ThwompHazard,
   TilePropKind,
   WarlockArenaState,
 } from './types';
@@ -85,6 +90,151 @@ export class ZeroGCNKROInput {
     this.edgeJustPressed.fill(0);
   }
 }
+
+export interface CameraRigPreset {
+  id: string;
+  label: string;
+  yawDeg: number;
+  pitchDeg: number;
+  family: 'Isometric' | 'Dimetric' | 'Trimetric' | 'Orthographic' | 'Tactical';
+  note: string;
+}
+
+export interface CameraOptics {
+  yawDeg: number;
+  pitchDeg: number;
+  sinPitch: number; // Ground Y foreshortening (tileH / tileW)
+  cosPitch: number; // Vertical height-field projection ratio
+  cotPitch: number; // Height-to-depth occlusion ratio (1.0 = exact 1:1 balance)
+  aspectLabel: string; // e.g., "1:2.0"
+  staggerPct: number; // 0..100% azimuth stagger away from 0°/45°/90° stacking axes
+  occlusionTier: 'Low' | 'Balanced' | 'High';
+}
+
+export function computeCameraOptics(yawDeg: number, pitchDeg: number): CameraOptics {
+  const clampedPitch = Math.max(15, Math.min(82, pitchDeg));
+  const pitchRad = (clampedPitch * Math.PI) / 180;
+  const sinPitch = Math.sin(pitchRad);
+  const cosPitch = Math.cos(pitchRad);
+  const cotPitch = cosPitch / Math.max(0.15, sinPitch);
+  const ratioDenom = 1 / Math.max(0.15, sinPitch);
+  const aspectLabel =
+    ratioDenom >= 1.05 ? `1:${ratioDenom.toFixed(1)}` : `1:1.0`;
+  // Maximum wall/pillar stagger happens halfway between 0° and 45° (i.e. 22.5° + k*45°)
+  const staggerPct = Math.round(Math.abs(Math.sin((4 * yawDeg * Math.PI) / 180)) * 100);
+  const occlusionTier: CameraOptics['occlusionTier'] =
+    cotPitch <= 0.9 ? 'Low' : cotPitch <= 1.85 ? 'Balanced' : 'High';
+
+  return {
+    yawDeg,
+    pitchDeg: clampedPitch,
+    sinPitch,
+    cosPitch,
+    cotPitch,
+    aspectLabel,
+    staggerPct,
+    occlusionTier,
+  };
+}
+
+export const CAMERA_RIG_PRESETS: CameraRigPreset[] = [
+  {
+    id: 'oblique_hero',
+    label: 'Oblique 2:1',
+    yawDeg: 22.5,
+    pitchDeg: 30,
+    family: 'Trimetric',
+    note: 'Max corridor stagger (100%) with classic 2:1 ground ratio.',
+  },
+  {
+    id: 'true_iso',
+    label: 'True Iso',
+    yawDeg: 0,
+    pitchDeg: 35.3,
+    family: 'Isometric',
+    note: 'Exact arcsin(1/√3): equal X, Y, Z foreshortening at 120° axes.',
+  },
+  {
+    id: 'dimetric_2_1',
+    label: '2:1 Diamond',
+    yawDeg: 0,
+    pitchDeg: 30,
+    family: 'Dimetric',
+    note: 'Classic pixel-art 2:1 diamond (sin θ = 0.50, crisp 1:2 slopes).',
+  },
+  {
+    id: 'diorama_3_1',
+    label: '3:1 Diorama',
+    yawDeg: 0,
+    pitchDeg: 19.5,
+    family: 'Dimetric',
+    note: 'Exact arcsin(1/3): tall cliff strata & soaring sky-decks.',
+  },
+  {
+    id: 'low_brawler',
+    label: 'Low Brawler',
+    yawDeg: 30,
+    pitchDeg: 22,
+    family: 'Trimetric',
+    note: 'Smash-inspired low incidence emphasizing jumps & Thwomp drops.',
+  },
+  {
+    id: 'trimetric_1_3',
+    label: 'Tri 1:3',
+    yawDeg: 18.4,
+    pitchDeg: 26.6,
+    family: 'Trimetric',
+    note: 'arctan(1/3) yaw + arctan(1/2) pitch — breaks parallel wall overlap.',
+  },
+  {
+    id: 'knight_step',
+    label: 'Knight Step',
+    yawDeg: 26.6,
+    pitchDeg: 33.7,
+    family: 'Trimetric',
+    note: 'arctan(1/2) flank yaw paired with arctan(2/3) depth angle.',
+  },
+  {
+    id: 'golden_phi',
+    label: 'Golden φ',
+    yawDeg: 22.5,
+    pitchDeg: 38.2,
+    family: 'Trimetric',
+    note: 'sin θ = 1/φ (0.618) paired with max 22.5° wall stagger.',
+  },
+  {
+    id: 'stage_45',
+    label: 'Stage 45°',
+    yawDeg: 45,
+    pitchDeg: 45,
+    family: 'Orthographic',
+    note: 'Straight N/S/E/W compass edges with exact 1:1 ground vs wall.',
+  },
+  {
+    id: 'rpg_3_4',
+    label: '3/4 RPG',
+    yawDeg: 45,
+    pitchDeg: 48.6,
+    family: 'Orthographic',
+    note: 'Classic 4:3 tile aspect (sin θ = 0.75) for clear fence & deck edges.',
+  },
+  {
+    id: 'rts_tactics',
+    label: 'RTS High',
+    yawDeg: 30,
+    pitchDeg: 54.7,
+    family: 'Tactical',
+    note: 'arctan(√2) Warlocks sightline — low occlusion over fractures.',
+  },
+  {
+    id: 'top_down',
+    label: 'Top-Down',
+    yawDeg: 45,
+    pitchDeg: 74,
+    family: 'Tactical',
+    note: 'Near-overhead 22×22 grid view with minimal platform occlusion.',
+  },
+];
 
 export const FAVORABLE_CAMERA_ANGLES: Array<{
   deg: number;
@@ -770,13 +920,63 @@ function createFighter(
   };
 }
 
+function buildThwomps(presetId: ArenaPresetId, tiles: ArenaTile[][]): ThwompHazard[] {
+  const coords =
+    presetId === 'citadel_ring'
+      ? [
+          { id: 'thwomp_n', label: 'North Slammer', x: 10, y: 5 },
+          { id: 'thwomp_e', label: 'East Monolith', x: 15, y: 11 },
+          { id: 'thwomp_sw', label: 'SW Crusher', x: 6, y: 13 },
+        ]
+      : presetId === 'twin_rail_foundry'
+      ? [
+          { id: 'thwomp_nw', label: 'NW Hammer', x: 10, y: 7 },
+          { id: 'thwomp_se', label: 'SE Hammer', x: 11, y: 14 },
+          { id: 'thwomp_w', label: 'West Drop', x: 5, y: 10 },
+        ]
+      : [
+          { id: 'thwomp_n', label: 'Altar Guard N', x: 10, y: 5 },
+          { id: 'thwomp_s', label: 'Altar Guard S', x: 11, y: 16 },
+          { id: 'thwomp_e', label: 'Ridge Drop', x: 15, y: 10 },
+        ];
+
+  return coords.map((c, idx) => {
+    const zGround = Math.max(0, tiles[c.y][c.x].zHeight);
+    const zHover = zGround + 2.4;
+    return {
+      id: c.id,
+      label: c.label,
+      x: c.x,
+      y: c.y,
+      homeX: c.x,
+      homeY: c.y,
+      zGround,
+      zHover,
+      zCurrent: zHover,
+      height: 1.05,
+      phase: 'HOVERING',
+      timer: 0,
+      idleCooldown: 1.8 + idx * 1.4,
+      vz: 0,
+      slamFlashTimer: 0,
+    };
+  });
+}
+
 export function createWarlockArenaState(
   mode: MatchMode = '1P_VS_AI',
   presetId: ArenaPresetId = 'citadel_ring',
   startPlaying = false
 ): WarlockArenaState {
   const tiles = buildArenaTiles(presetId);
+  const matchSeed = Math.floor(Math.random() * 0x7fffffff);
+  const spatialGrid = new BakedSpatialGrid(GRID_SIZE);
+  const tBake = performance.now();
+  spatialGrid.bake(tiles, 1);
+  warlockProfiler.recordStage('sim.spatialBake', performance.now() - tBake);
+  const fractureSegments = buildFractureSegments(tiles, GRID_SIZE, matchSeed);
   const floatingPlatforms = buildFloatingPlatforms(presetId);
+  const thwomps = buildThwomps(presetId, tiles);
   const railLoop = buildRailLoop(GRID_SIZE);
 
   const quarter = Math.floor(railLoop.length / 4);
@@ -853,7 +1053,11 @@ export function createWarlockArenaState(
     presetId,
     gridSize: GRID_SIZE,
     tiles,
+    spatialGrid,
+    fractureSegments,
+    nextSegmentCursor: 0,
     floatingPlatforms,
+    thwomps,
     railLoop,
     trains,
     trainStepTimer: 0,
@@ -867,7 +1071,9 @@ export function createWarlockArenaState(
     combatLog: [],
     compassRot: 0,
     cameraAngleDeg: 22.5,
+    cameraPitchDeg: 30,
     terrainVersion: 1,
+    terrainFullRebuildNeeded: true,
     cameraMode: 'full',
     tempoScale: 1.0,
     autocastEnabled: true,
@@ -875,9 +1081,10 @@ export function createWarlockArenaState(
     bayerDither: false,
     roundTime: 0,
     shrinkStage: 0,
-    maxShrinkStages: 6,
-    nextShrinkIn: 14,
-    shrinkInterval: 14,
+    maxShrinkStages: Math.max(1, Math.ceil(fractureSegments.length / 2)),
+    nextShrinkIn: 11,
+    shrinkInterval: 10.5,
+    matchSeed,
     hitStopTimer: 0,
     shakeIntensity: 0,
     winnerId: null,
@@ -2317,81 +2524,199 @@ function stepTrains(state: WarlockArenaState, dt: number): void {
   }
 }
 
-// DD-11 T3#4 Shrinking Lava Ring Timer
+// Non-Linear Tectonic Fracture Collapse (irregular blocks & segments fall away out of order!)
+// Only marks affected segment tiles in spatialGrid.dirtyTileMask for clipped dirty-rect rebaking.
 function stepShrinkingLavaRing(state: WarlockArenaState, dt: number): void {
   let terrainMutated = false;
 
-  if (!state.lavaShrinkEnabled || state.shrinkStage >= state.maxShrinkStages) {
-    for (let y = 0; y < GRID_SIZE; y++) {
-      for (let x = 0; x < GRID_SIZE; x++) {
-        const tile = state.tiles[y][x];
-        if (tile.kind === 'CRUMBLING') {
-          tile.crumbleTimer -= dt;
-          if (tile.crumbleTimer <= 0) {
-            tile.kind = 'LAVA';
-            tile.zHeight = -1;
-            tile.wallMask = 0;
-            tile.fenceMask = 0;
-            tile.prop = 'NONE';
-            tile.hasPillar = false;
+  // Trigger next 1–2 fracture segments when countdown hits 0
+  if (state.lavaShrinkEnabled && state.nextSegmentCursor < state.fractureSegments.length) {
+    state.nextShrinkIn -= dt;
+    if (state.nextShrinkIn <= 0) {
+      const waveCount = state.nextSegmentCursor === 0 ? 2 : state.nextSegmentCursor % 3 === 0 ? 2 : 1;
+      const pickedNames: string[] = [];
+
+      for (let w = 0; w < waveCount && state.nextSegmentCursor < state.fractureSegments.length; w++) {
+        const seg = state.fractureSegments[state.nextSegmentCursor++];
+        if (seg.status !== 'INTACT') continue;
+        seg.status = 'CRUMBLING';
+        seg.crumbleTimer = 3.2;
+        pickedNames.push(seg.label);
+
+        for (let i = 0; i < seg.tileIndices.length; i++) {
+          const idx = seg.tileIndices[i];
+          const tx = idx % GRID_SIZE;
+          const ty = (idx - tx) / GRID_SIZE;
+          const tile = state.tiles[ty][tx];
+          if (tile.kind !== 'LAVA') {
+            tile.kind = 'CRUMBLING';
+            tile.crumbleTimer = 3.2;
+            state.spatialGrid.markDirty(tx, ty);
             terrainMutated = true;
-            spawnParticles(state, x, y, 0, '#f97316', 3, 2.0);
+          }
+        }
+        addCallout(state, seg.centroidX, seg.centroidY, 2.2, `FRACTURE: ${seg.label.toUpperCase()}`, '#fb923c');
+      }
+
+      if (pickedNames.length > 0) {
+        state.shrinkStage += 1;
+        state.nextShrinkIn = state.shrinkInterval;
+        warlockAudio.playRingShrinkWarning();
+        state.shakeIntensity = Math.max(state.shakeIntensity, 5.5);
+        pushCombatLog(
+          state,
+          'RING_SHRINK',
+          `seg_${state.shrinkStage}`,
+          `Fracture: ${pickedNames.join(' + ')}`,
+          `Irregular segment${pickedNames.length > 1 ? 's' : ''} dropping into magma in 3.2s`
+        );
+      }
+    }
+  }
+
+  // Advance crumbling segments & drop them cleanly into lava
+  for (let s = 0; s < state.fractureSegments.length; s++) {
+    const seg = state.fractureSegments[s];
+    if (seg.status !== 'CRUMBLING') continue;
+    seg.crumbleTimer -= dt;
+    if (seg.crumbleTimer > 0) continue;
+
+    seg.status = 'FALLEN';
+    for (let i = 0; i < seg.tileIndices.length; i++) {
+      const idx = seg.tileIndices[i];
+      const tx = idx % GRID_SIZE;
+      const ty = (idx - tx) / GRID_SIZE;
+      const tile = state.tiles[ty][tx];
+      if (tile.kind !== 'LAVA') {
+        tile.kind = 'LAVA';
+        tile.zHeight = -1;
+        tile.wallMask = 0;
+        tile.fenceMask = 0;
+        tile.prop = 'NONE';
+        tile.hasPillar = false;
+        state.spatialGrid.markDirty(tx, ty);
+        terrainMutated = true;
+        spawnParticles(state, tx, ty, 0, '#f97316', 3, 2.0);
+      }
+    }
+  }
+
+  // Re-bake ONLY the typed-array spatial grid & BFS recovery flow field when a segment actually changed!
+  if (terrainMutated) {
+    state.terrainVersion += 1;
+    const tBake = performance.now();
+    state.spatialGrid.bake(state.tiles, state.terrainVersion);
+    warlockProfiler.recordStage('sim.spatialBake', performance.now() - tBake);
+  }
+}
+
+// Floating Stone Thwomp Guardian State Machine:
+// HOVERING -> TELEGRAPH (shake + red danger ring) -> SLAMMING (fast fall) -> GROUNDED (shockwave) -> RISING
+function stepThwomps(state: WarlockArenaState, dt: number): void {
+  for (let i = 0; i < state.thwomps.length; i++) {
+    const th = state.thwomps[i];
+    if (th.slamFlashTimer > 0) th.slamFlashTimer = Math.max(0, th.slamFlashTimer - dt);
+
+    // If the stone tile beneath this Thwomp fractured into lava, relocate over nearest safe stone!
+    const tile = state.tiles[th.y][th.x];
+    if (tile.kind === 'LAVA') {
+      let bestX = th.x;
+      let bestY = th.y;
+      let bestD = Infinity;
+      for (let y = 3; y < GRID_SIZE - 3; y++) {
+        for (let x = 3; x < GRID_SIZE - 3; x++) {
+          if (!state.spatialGrid.isSafeTile(x, y)) continue;
+          const d = Math.hypot(x - th.homeX, y - th.homeY);
+          if (d < bestD) {
+            bestD = d;
+            bestX = x;
+            bestY = y;
           }
         }
       }
+      th.x = bestX;
+      th.y = bestY;
     }
-    if (terrainMutated) state.terrainVersion += 1;
-    return;
-  }
 
-  state.nextShrinkIn -= dt;
-  if (state.nextShrinkIn <= 0) {
-    const targetTier = state.shrinkStage;
-    state.shrinkStage += 1;
-    state.nextShrinkIn = state.shrinkInterval;
+    const baseZ = Math.max(0, state.tiles[th.y][th.x].zHeight);
+    th.zGround = baseZ;
+    th.zHover = baseZ + 2.4;
 
-    for (let y = 0; y < GRID_SIZE; y++) {
-      for (let x = 0; x < GRID_SIZE; x++) {
-        const tile = state.tiles[y][x];
-        if (tile.ringTier === targetTier && tile.kind !== 'LAVA') {
-          tile.kind = 'CRUMBLING';
-          tile.crumbleTimer = 3.2;
-          terrainMutated = true;
+    if (th.phase === 'HOVERING') {
+      th.zCurrent += (th.zHover - th.zCurrent) * Math.min(1, dt * 6);
+      if (th.idleCooldown > 0) th.idleCooldown = Math.max(0, th.idleCooldown - dt);
+
+      const preyBeneath = state.fighters.some(
+        (f) => f.alive && Math.abs(f.x - th.x) <= 1 && Math.abs(f.y - th.y) <= 1 && f.zGround + f.airZ < th.zCurrent
+      );
+      if (th.idleCooldown <= 0 && preyBeneath) {
+        th.phase = 'TELEGRAPH';
+        th.timer = 0.52;
+      } else if (th.idleCooldown <= -2.8) {
+        // Periodic ambient slam keeps the arena rhythm alive even if empty
+        th.phase = 'TELEGRAPH';
+        th.timer = 0.58;
+      } else if (th.idleCooldown <= 0) {
+        th.idleCooldown -= dt;
+      }
+    } else if (th.phase === 'TELEGRAPH') {
+      th.timer -= dt;
+      if (th.timer <= 0) {
+        th.phase = 'SLAMMING';
+        th.vz = -19.5;
+      }
+    } else if (th.phase === 'SLAMMING') {
+      th.zCurrent += th.vz * dt;
+      if (th.zCurrent <= baseZ) {
+        th.zCurrent = baseZ;
+        th.vz = 0;
+        th.phase = 'GROUNDED';
+        th.timer = 1.05;
+        th.slamFlashTimer = 0.25;
+
+        state.hitStopTimer = Math.max(state.hitStopTimer, 0.055);
+        state.shakeIntensity = Math.max(state.shakeIntensity, 8.5);
+        warlockAudio.playWallSlam();
+        addImpactRing(state, th.x, th.y, baseZ + 0.1, 2.5, '#f43f5e');
+        spawnParticles(state, th.x, th.y, baseZ + 0.2, '#94a3b8', 14, 3.6);
+        addCallout(state, th.x, th.y, baseZ + 1.5, 'THWOMP SLAM!', '#f43f5e');
+
+        // Crush fighters directly underneath & radially knock back nearby rivals!
+        for (let fIdx = 0; fIdx < state.fighters.length; fIdx++) {
+          const f = state.fighters[fIdx];
+          if (!f.alive) continue;
+          const dist = Math.hypot(f.x - th.x, f.y - th.y);
+          if (f.x === th.x && f.y === th.y && f.zGround + f.airZ < baseZ + 1.1) {
+            const outDir = f.facing;
+            const { dx, dy } = DIR_DELTAS[outDir];
+            applyKnockback(state, f, dx, dy, 3, 28, th.id, 1, 0.85);
+            pushCombatLog(
+              state,
+              'INTERACT',
+              `thwomp_${th.id}`,
+              `${th.label} Slam`,
+              `Crushed ${f.name} for +28% knockback`
+            );
+          } else if (dist <= 2.15 && Math.abs(f.zGround - baseZ) <= 1.2 && f.airZ <= 0.45) {
+            const dx = f.x === th.x ? 1 : f.x - th.x;
+            const dy = f.y === th.y ? 0 : f.y - th.y;
+            applyKnockback(state, f, dx, dy, 2, 12, th.id, 1, 0.6);
+          }
         }
       }
-    }
-    warlockAudio.playRingShrinkWarning();
-    state.shakeIntensity = Math.max(state.shakeIntensity, 5);
-    pushCombatLog(
-      state,
-      'RING_SHRINK',
-      `stage_${state.shrinkStage}`,
-      `Lava Ring Stage ${state.shrinkStage}/${state.maxShrinkStages}`,
-      `Outer ring tier ${targetTier + 1} crumbling into magma in 3.2s`
-    );
-  }
-
-  for (let y = 0; y < GRID_SIZE; y++) {
-    for (let x = 0; x < GRID_SIZE; x++) {
-      const tile = state.tiles[y][x];
-      if (tile.kind === 'CRUMBLING') {
-        tile.crumbleTimer -= dt;
-        if (tile.crumbleTimer <= 0) {
-          tile.kind = 'LAVA';
-          tile.zHeight = -1;
-          tile.wallMask = 0;
-          tile.fenceMask = 0;
-          tile.prop = 'NONE';
-          tile.hasPillar = false;
-          terrainMutated = true;
-          spawnParticles(state, x, y, 0, '#f97316', 3, 1.9);
-        }
+    } else if (th.phase === 'GROUNDED') {
+      th.timer -= dt;
+      if (th.timer <= 0) {
+        th.phase = 'RISING';
+      }
+    } else if (th.phase === 'RISING') {
+      th.zCurrent += 2.35 * dt;
+      if (th.zCurrent >= th.zHover) {
+        th.zCurrent = th.zHover;
+        th.phase = 'HOVERING';
+        th.idleCooldown = 2.1;
       }
     }
-  }
-
-  if (terrainMutated) {
-    state.terrainVersion += 1;
   }
 }
 
@@ -2482,9 +2807,15 @@ function stepGambitAI(state: WarlockArenaState, fighter: Fighter, dt: number): v
   const tile = state.tiles[fighter.y][fighter.x];
   const onTrain = fighter.ridingTrainId !== null;
 
+  // O(1) Flow-Field Recovery: AI follows the pre-baked BFS safe-zone direction around fractured gaps!
   if ((tile.kind === 'LAVA' || tile.kind === 'CRUMBLING' || onTrain) && !fighter.standingPlatformId) {
-    const toCenterDir = deltaToDir(CENTER_COORD - fighter.x, CENTER_COORD - fighter.y);
-    fighter.facing = toCenterDir;
+    const recoveryDir = state.spatialGrid.getRecoveryDir(
+      fighter.x,
+      fighter.y,
+      CENTER_COORD,
+      CENTER_COORD
+    );
+    fighter.facing = recoveryDir;
     if (tile.kind === 'LAVA' && !onTrain) {
       if (fighter.spells[3].charge >= 2.0) {
         castSpell(state, fighter, 3, false);
@@ -2494,7 +2825,7 @@ function stepGambitAI(state: WarlockArenaState, fighter: Fighter, dt: number): v
         triggerJump(state, fighter);
       }
     }
-    attemptDiscreteMove(state, fighter, toCenterDir);
+    attemptDiscreteMove(state, fighter, recoveryDir);
     return;
   }
 
@@ -2606,9 +2937,10 @@ export function stepWarlockArena(
     if (plat.pulseTimer > 0) plat.pulseTimer = Math.max(0, plat.pulseTimer - dt);
   }
 
-  // 1. Update Trains & Shrinking Lava Ring
+  // 1. Update Trains, Non-Linear Fracture Collapse & Floating Thwomp Guardians
   stepTrains(state, dt);
   stepShrinkingLavaRing(state, dt);
+  stepThwomps(state, dt);
 
   // 2. Process Player NKRO Inputs (mapped to arbitrary cameraAngleDeg!)
   const p1 = state.fighters.find((f) => f.controlType === 'P1');

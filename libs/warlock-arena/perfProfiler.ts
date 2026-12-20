@@ -5,6 +5,7 @@
 export type ComputeStageId =
   | 'sim.step'
   | 'sim.ai'
+  | 'sim.spatialBake'
   | 'render.terrainCache'
   | 'render.dynamic'
   | 'ui.hudSync'
@@ -28,6 +29,8 @@ export interface ComputeProfileSnapshot {
   simTicksPerSec: number;
   terrainCacheHitRatePct: number;
   terrainCacheRebuilds: number;
+  dirtyRectRebuilds: number;
+  lastDirtyTileRatio: string;
   deferredHudFrames: number;
   deferredAiTicks: number;
   stages: StageMetricSnapshot[];
@@ -47,7 +50,8 @@ interface InternalStage {
 const STAGE_LABELS: Record<ComputeStageId, string> = {
   'sim.step': 'Physics & Collisions',
   'sim.ai': 'Gambit AI Decisions',
-  'render.terrainCache': 'Terrain Cache Build',
+  'sim.spatialBake': 'Spatial Flow-Field Bake',
+  'render.terrainCache': 'Terrain Cache / Dirty Rect',
   'render.dynamic': 'Dynamic Scene Render',
   'ui.hudSync': 'React HUD Sync',
   'frame.total': 'Total Frame Time',
@@ -58,6 +62,7 @@ export class ComputeProfiler {
   private readonly stageOrder: ComputeStageId[] = [
     'sim.step',
     'sim.ai',
+    'sim.spatialBake',
     'render.terrainCache',
     'render.dynamic',
     'ui.hudSync',
@@ -73,6 +78,8 @@ export class ComputeProfiler {
 
   private terrainCacheHits = 0;
   private terrainCacheRebuilds = 0;
+  private dirtyRectRebuilds = 0;
+  private lastDirtyTileRatio = '0/484';
   private deferredHudFrames = 0;
   private deferredAiTicks = 0;
   private consoleLogEnabled = false;
@@ -82,6 +89,7 @@ export class ComputeProfiler {
     this.stages = {
       'sim.step': this.makeStage('sim.step'),
       'sim.ai': this.makeStage('sim.ai'),
+      'sim.spatialBake': this.makeStage('sim.spatialBake'),
       'render.terrainCache': this.makeStage('render.terrainCache'),
       'render.dynamic': this.makeStage('render.dynamic'),
       'ui.hudSync': this.makeStage('ui.hudSync'),
@@ -130,6 +138,11 @@ export class ComputeProfiler {
     }
   }
 
+  public recordDirtyRectRebuild(tilesRedrawn: number, totalTiles: number): void {
+    this.dirtyRectRebuilds += 1;
+    this.lastDirtyTileRatio = `${tilesRedrawn}/${totalTiles}`;
+  }
+
   public recordDeferredHud(): void {
     this.deferredHudFrames += 1;
   }
@@ -173,6 +186,8 @@ export class ComputeProfiler {
     }
     this.terrainCacheHits = 0;
     this.terrainCacheRebuilds = 0;
+    this.dirtyRectRebuilds = 0;
+    this.lastDirtyTileRatio = '0/484';
     this.deferredHudFrames = 0;
     this.deferredAiTicks = 0;
   }
@@ -197,7 +212,7 @@ export class ComputeProfiler {
       if (st.avgMs > topStage.avgMs) topStage = st;
     }
 
-    const totalLookups = this.terrainCacheHits + this.terrainCacheRebuilds;
+    const totalLookups = this.terrainCacheHits + this.terrainCacheRebuilds + this.dirtyRectRebuilds;
     const hitRate = totalLookups > 0 ? (this.terrainCacheHits / totalLookups) * 100 : 100;
     const effectiveTempo = this.simTicksPerSec / 60;
 
@@ -210,6 +225,8 @@ export class ComputeProfiler {
       simTicksPerSec: this.simTicksPerSec,
       terrainCacheHitRatePct: hitRate,
       terrainCacheRebuilds: this.terrainCacheRebuilds,
+      dirtyRectRebuilds: this.dirtyRectRebuilds,
+      lastDirtyTileRatio: this.lastDirtyTileRatio,
       deferredHudFrames: this.deferredHudFrames,
       deferredAiTicks: this.deferredAiTicks,
       stages,

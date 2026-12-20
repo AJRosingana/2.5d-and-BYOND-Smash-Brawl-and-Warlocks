@@ -4,6 +4,8 @@
 // Floating Platforms (walk under / stand on / side-collide), Hoppable Props (Tree Stumps & Fences),
 // and Extensible Encounter Event/Action Handlers (bump/onBump/onBumped, land/onLand/onLandedOn, etc.).
 
+import { BakedSpatialGrid, FractureSegment } from './spatialGrid';
+
 export type GamePhase = 'TITLE' | 'PLAYING' | 'PAUSED' | 'ROUND_OVER';
 
 export type MatchMode = '1P_VS_AI' | '2P_LOCAL' | 'AI_ROYALE';
@@ -55,6 +57,27 @@ export interface FloatingPlatform {
   color: string;
   accentColor: string;
   pulseTimer: number; // Visual feedback pulse when landed on or bumped
+}
+
+export type ThwompPhase = 'HOVERING' | 'TELEGRAPH' | 'SLAMMING' | 'GROUNDED' | 'RISING';
+
+// Floating stone slam-guardian (hover -> telegraph shake -> fast-fall slam -> grounded -> float back up)
+export interface ThwompHazard {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  zGround: number;
+  zHover: number; // Elevation above ground while hovering
+  zCurrent: number; // Current underside height in world z units
+  height: number; // Vertical block thickness
+  phase: ThwompPhase;
+  timer: number;
+  idleCooldown: number;
+  vz: number;
+  slamFlashTimer: number;
 }
 
 export type SpellId = 'fireball' | 'repulse' | 'hook' | 'blink';
@@ -247,7 +270,11 @@ export interface WarlockArenaState {
   presetId: ArenaPresetId;
   gridSize: number;
   tiles: ArenaTile[][];
+  spatialGrid: BakedSpatialGrid;
+  fractureSegments: FractureSegment[];
+  nextSegmentCursor: number;
   floatingPlatforms: FloatingPlatform[];
+  thwomps: ThwompHazard[];
   railLoop: Array<{ x: number; y: number }>;
   trains: RailTrain[];
   trainStepTimer: number;
@@ -262,20 +289,23 @@ export interface WarlockArenaState {
   combatLog: CombatLogEntry[];
 
   compassRot: CompassRotation;
-  cameraAngleDeg: number; // Continuous map orientation in degrees (0..360), supporting non-90° favorable angles!
-  terrainVersion: number; // Incremented whenever static terrain geometry changes (lava crumble/collapse) to invalidate offscreen cache
+  cameraAngleDeg: number; // Continuous map yaw/azimuth around Z axis (0..360°)
+  cameraPitchDeg: number; // Continuous angle of incidence / pitch above horizon (15..82°)
+  terrainVersion: number; // Incremented whenever static terrain geometry changes
+  terrainFullRebuildNeeded: boolean; // True when angle/preset changes; false for partial dirty-rect segment collapses!
   cameraMode: 'full' | 'follow';
   tempoScale: number;
   autocastEnabled: boolean;
   lavaShrinkEnabled: boolean;
   bayerDither: boolean;
 
-  // Shrinking lava ring state (DD-11 T3#4)
+  // Non-linear segmented collapse state
   roundTime: number;
-  shrinkStage: number; // 0..6
+  shrinkStage: number; // Number of collapse waves triggered
   maxShrinkStages: number;
   nextShrinkIn: number;
   shrinkInterval: number;
+  matchSeed: number;
 
   // Hit-stop & screen shake (Smash Bros tactile juice)
   hitStopTimer: number;

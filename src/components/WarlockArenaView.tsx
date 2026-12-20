@@ -11,11 +11,12 @@ import {
   ARENA_PRESETS,
   ArenaCareerStats,
   ArenaPresetId,
+  CAMERA_RIG_PRESETS,
   castSpell,
   CombatLogEntry,
+  computeCameraOptics,
   ComputeProfileSnapshot,
   createWarlockArenaState,
-  FAVORABLE_CAMERA_ANGLES,
   Fighter,
   GamePhase,
   loadCareerStats,
@@ -123,6 +124,8 @@ export const WarlockArenaView: React.FC = () => {
   const [mode, setMode] = useState<MatchMode>('1P_VS_AI');
   const [presetId, setPresetId] = useState<ArenaPresetId>('citadel_ring');
   const [cameraAngleDeg, setCameraAngleDeg] = useState<number>(22.5);
+  const [cameraPitchDeg, setCameraPitchDeg] = useState<number>(30);
+  const [cameraGuideOpen, setCameraGuideOpen] = useState<boolean>(false);
   const [cameraMode, setCameraMode] = useState<'full' | 'follow'>('full');
   const [tempoScale, setTempoScale] = useState<number>(1.0);
   const [autocastEnabled, setAutocastEnabled] = useState(true);
@@ -141,6 +144,10 @@ export const WarlockArenaView: React.FC = () => {
   useEffect(() => {
     stateRef.current.cameraAngleDeg = cameraAngleDeg;
   }, [cameraAngleDeg]);
+
+  useEffect(() => {
+    stateRef.current.cameraPitchDeg = cameraPitchDeg;
+  }, [cameraPitchDeg]);
 
   useEffect(() => {
     stateRef.current.cameraMode = cameraMode;
@@ -177,6 +184,7 @@ export const WarlockArenaView: React.FC = () => {
     (nextMode: MatchMode, nextPreset: ArenaPresetId, autoStart: boolean) => {
       const fresh = createWarlockArenaState(nextMode, nextPreset, autoStart);
       fresh.cameraAngleDeg = cameraAngleDeg;
+      fresh.cameraPitchDeg = cameraPitchDeg;
       fresh.cameraMode = cameraMode;
       fresh.tempoScale = tempoScale;
       fresh.autocastEnabled = autocastEnabled;
@@ -187,7 +195,15 @@ export const WarlockArenaView: React.FC = () => {
       nkroRef.current.clearAll();
       setHud(buildHudSnapshot(fresh));
     },
-    [autocastEnabled, bayerDither, cameraAngleDeg, cameraMode, lavaShrinkEnabled, tempoScale]
+    [
+      autocastEnabled,
+      bayerDither,
+      cameraAngleDeg,
+      cameraMode,
+      cameraPitchDeg,
+      lavaShrinkEnabled,
+      tempoScale,
+    ]
   );
 
   const handleStartMatch = () => {
@@ -207,6 +223,14 @@ export const WarlockArenaView: React.FC = () => {
   const handleStepAngle = useCallback((deltaDeg: number) => {
     setCameraAngleDeg((prev) => normalizeAngle(Math.round((prev + deltaDeg) * 2) / 2));
   }, []);
+
+  const handleStepPitch = useCallback((deltaDeg: number) => {
+    setCameraPitchDeg((prev) =>
+      Math.max(15, Math.min(82, Math.round((prev + deltaDeg) * 2) / 2))
+    );
+  }, []);
+
+  const activeOptics = computeCameraOptics(cameraAngleDeg, cameraPitchDeg);
 
   const handleToggleSound = () => {
     const next = !soundEnabled;
@@ -285,6 +309,16 @@ export const WarlockArenaView: React.FC = () => {
       if (e.code === 'KeyE') {
         e.preventDefault();
         if (!e.repeat) handleStepAngle(15);
+        return;
+      }
+      if (e.code === 'BracketLeft') {
+        e.preventDefault();
+        if (!e.repeat) handleStepPitch(-5);
+        return;
+      }
+      if (e.code === 'BracketRight') {
+        e.preventDefault();
+        if (!e.repeat) handleStepPitch(5);
         return;
       }
       if (e.code === 'Escape' && !e.repeat) {
@@ -540,28 +574,47 @@ export const WarlockArenaView: React.FC = () => {
 
           <hr className="border-slate-800/90" />
 
-          {/* Section 2: Arena Rules & Arbitrary Angle Orientation */}
+          {/* Section 2: Arena Rules & Full Orthographic Camera Rig (Yaw + Incidence) */}
           <section className="space-y-2.5">
-            <div className="flex items-baseline justify-between">
+            <div className="flex items-baseline justify-between gap-2">
               <h2 className="text-xs font-semibold tracking-wide text-slate-200">
-                Arena Mechanics
+                Camera Rig &amp; Rules
               </h2>
-              <span className="text-[11px] font-mono tabular-nums text-cyan-300">
-                Angle {cameraAngleDeg.toFixed(1).replace(/\.0$/, '')}°
+              <button
+                type="button"
+                onClick={() => setCameraGuideOpen((v) => !v)}
+                className="text-[11px] font-mono text-cyan-300 hover:text-cyan-200 underline underline-offset-2 whitespace-nowrap cursor-pointer"
+              >
+                {cameraGuideOpen ? 'Hide Matrix' : 'Compare 12'}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11px] font-mono tabular-nums text-slate-400">
+              <span>
+                Yaw {cameraAngleDeg.toFixed(1).replace(/\.0$/, '')}° · Pitch{' '}
+                {cameraPitchDeg.toFixed(1).replace(/\.0$/, '')}°
+              </span>
+              <span className="text-cyan-300">
+                {activeOptics.aspectLabel} · Stag {activeOptics.staggerPct}%
               </span>
             </div>
 
-            {/* Favorable Non-90° Axonometric Angle Presets */}
-            <div className="grid grid-cols-5 gap-1 p-1 rounded border border-slate-800 bg-[#07090E]">
-              {FAVORABLE_CAMERA_ANGLES.map((preset) => {
-                const active = Math.abs(cameraAngleDeg - preset.deg) < 0.4;
+            {/* 12 Favorable Orthographic Camera Presets (Yaw + Incidence Angle) */}
+            <div className="grid grid-cols-3 gap-1 p-1 rounded border border-slate-800 bg-[#07090E]">
+              {CAMERA_RIG_PRESETS.map((preset) => {
+                const active =
+                  Math.abs(cameraAngleDeg - preset.yawDeg) < 0.5 &&
+                  Math.abs(cameraPitchDeg - preset.pitchDeg) < 0.5;
                 return (
                   <button
-                    key={preset.deg}
+                    key={preset.id}
                     type="button"
-                    title={preset.note}
-                    onClick={() => setCameraAngleDeg(preset.deg)}
-                    className={`px-1 py-1 text-[11px] font-mono rounded transition-colors whitespace-nowrap cursor-pointer ${
+                    title={`${preset.family}: Yaw ${preset.yawDeg}° / Pitch ${preset.pitchDeg}° — ${preset.note}`}
+                    onClick={() => {
+                      setCameraAngleDeg(preset.yawDeg);
+                      setCameraPitchDeg(preset.pitchDeg);
+                    }}
+                    className={`px-1 py-1 text-[10px] font-mono rounded transition-colors truncate whitespace-nowrap cursor-pointer ${
                       active
                         ? 'bg-[#162032] text-cyan-200'
                         : 'text-slate-400 hover:text-slate-200'
@@ -573,35 +626,69 @@ export const WarlockArenaView: React.FC = () => {
               })}
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleStepAngle(-15)}
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-700 bg-[#111827] text-slate-200 hover:border-cyan-500/70 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>−15° (Q)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleStepAngle(15)}
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-700 bg-[#111827] text-slate-200 hover:border-cyan-500/70 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <RotateCw className="w-3.5 h-3.5" />
-                <span>+15° (E)</span>
-              </button>
+            <div className="space-y-1">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleStepAngle(-15)}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-slate-700 bg-[#111827] text-slate-200 hover:border-cyan-500/70 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Yaw −15°</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStepAngle(15)}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-slate-700 bg-[#111827] text-slate-200 hover:border-cyan-500/70 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  <span>Yaw +15°</span>
+                </button>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={355}
+                step={0.5}
+                aria-label="Camera yaw azimuth angle in degrees"
+                value={cameraAngleDeg}
+                onChange={(e) => setCameraAngleDeg(parseFloat(e.target.value))}
+                className="w-full accent-cyan-400 cursor-pointer"
+              />
             </div>
 
-            <input
-              type="range"
-              min={0}
-              max={355}
-              step={2.5}
-              aria-label="Map rotation angle in degrees"
-              value={cameraAngleDeg}
-              onChange={(e) => setCameraAngleDeg(parseFloat(e.target.value))}
-              className="w-full accent-cyan-400 cursor-pointer"
-            />
+            <div className="space-y-1">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleStepPitch(-5)}
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-slate-700 bg-[#111827] text-slate-200 hover:border-cyan-500/70 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Pitch −5° ([)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStepPitch(5)}
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-slate-700 bg-[#111827] text-slate-200 hover:border-cyan-500/70 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Pitch +5° (])
+                </button>
+              </div>
+              <input
+                type="range"
+                min={15}
+                max={82}
+                step={0.5}
+                aria-label="Camera angle of incidence pitch in degrees"
+                value={cameraPitchDeg}
+                onChange={(e) => setCameraPitchDeg(parseFloat(e.target.value))}
+                className="w-full accent-cyan-400 cursor-pointer"
+              />
+              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500">
+                <span>sin {activeOptics.sinPitch.toFixed(2)} · cos {activeOptics.cosPitch.toFixed(2)}</span>
+                <span>cot {activeOptics.cotPitch.toFixed(2)} ({activeOptics.occlusionTier})</span>
+              </div>
+            </div>
 
             <div className="grid grid-cols-2 gap-1.5">
               <button
@@ -624,7 +711,7 @@ export const WarlockArenaView: React.FC = () => {
                     : 'border-slate-800 bg-[#0E131D] text-slate-400 hover:border-slate-600'
                 }`}
               >
-                {lavaShrinkEnabled ? 'Shrinking Ring: On' : 'Shrinking Ring: Off'}
+                {lavaShrinkEnabled ? 'Fracture Collapse: On' : 'Fracture Collapse: Off'}
               </button>
             </div>
 
@@ -740,8 +827,8 @@ export const WarlockArenaView: React.FC = () => {
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span>Rotate 2.5D Isometric Camera</span>
-                <span className="font-mono text-slate-200">Q / E</span>
+                <span>Camera Yaw / Pitch</span>
+                <span className="font-mono text-slate-200">Q E / [ ]</span>
               </div>
               <p className="pt-1 text-[11px] text-slate-500 leading-snug">
                 Step onto an occupied tile to split it; press toward your rival&apos;s side to bump them out. Jump to hop fences &amp; stumps or land atop floating decks.
@@ -845,6 +932,10 @@ export const WarlockArenaView: React.FC = () => {
                   <span>Rebuilds {profile.terrainCacheRebuilds}</span>
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
+                  <span>Dirty Rects {profile.dirtyRectRebuilds}</span>
+                  <span>Last {profile.lastDirtyTileRatio}</span>
+                </div>
+                <div className="flex items-center justify-between text-slate-400">
                   <span>Deferred HUD {profile.deferredHudFrames}</span>
                   <span>Deferred AI {profile.deferredAiTicks}</span>
                 </div>
@@ -927,9 +1018,9 @@ export const WarlockArenaView: React.FC = () => {
             >
               {lavaShrinkEnabled
                 ? hud.shrinkStage < hud.maxShrinkStages
-                  ? `Ring ${hud.shrinkStage + 1}/${hud.maxShrinkStages} in ${Math.ceil(hud.nextShrinkIn)}s`
-                  : 'Sudden Death Core'
-                : 'Static Ring'}
+                  ? `Fracture ${hud.shrinkStage + 1}/${hud.maxShrinkStages} in ${Math.ceil(hud.nextShrinkIn)}s`
+                  : 'Core Holding'
+                : 'Static Arena'}
             </span>
             <span aria-hidden="true">·</span>
             <span className={hud.trainBoosted ? 'text-cyan-300' : 'text-slate-400'}>
@@ -955,7 +1046,7 @@ export const WarlockArenaView: React.FC = () => {
                     Warlock Platform Arena
                   </h1>
                   <p className="text-sm text-slate-400 leading-relaxed">
-                    Expanded 22×22 terraced 2.5D arena with multi-layer floating platforms (walk underneath, stand on top, or collide into their sides), shared-tile directional splitting &amp; bump-outs, and hoppable fences &amp; tree stumps.
+                    Expanded 22×22 terraced 2.5D arena with multi-layer floating decks, non-linear tectonic fracture collapses, stone Thwomp guardians with dithered occlusion, shared-tile bumping, and hoppable fences &amp; stumps.
                   </p>
                 </div>
 
@@ -1069,6 +1160,72 @@ export const WarlockArenaView: React.FC = () => {
                     Play Again
                   </button>
                 </div>
+              </div>
+            </div>
+          )}
+          {/* Live Non-Blocking Camera Incidence Matrix Drawer */}
+          {cameraGuideOpen && (
+            <div className="absolute right-3 bottom-3 z-30 w-[min(94vw,600px)] max-h-[68%] flex flex-col rounded border border-slate-700/90 bg-[#0B0F17]/95 backdrop-blur-xs shadow-2xl">
+              <div className="flex items-center justify-between px-3.5 py-2 border-b border-slate-800 shrink-0">
+                <div className="text-xs font-semibold text-slate-100">
+                  Favorable Orthographic Camera Matrix (Yaw × Incidence)
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCameraGuideOpen(false)}
+                  className="text-[11px] font-mono text-slate-400 hover:text-slate-100 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="overflow-y-auto p-2">
+                <table className="w-full text-left border-collapse text-[11px] font-mono tabular-nums">
+                  <thead>
+                    <tr className="text-slate-500 border-b border-slate-800/90">
+                      <th className="py-1.5 px-2 font-medium">Rig</th>
+                      <th className="py-1.5 px-1.5 font-medium">Yaw</th>
+                      <th className="py-1.5 px-1.5 font-medium">Pitch</th>
+                      <th className="py-1.5 px-1.5 font-medium">Ratio</th>
+                      <th className="py-1.5 px-1.5 font-medium">Cot θ</th>
+                      <th className="py-1.5 px-1.5 font-medium">Stag</th>
+                      <th className="py-1.5 px-2 font-medium font-sans">Trade-off</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {CAMERA_RIG_PRESETS.map((preset) => {
+                      const opt = computeCameraOptics(preset.yawDeg, preset.pitchDeg);
+                      const active =
+                        Math.abs(cameraAngleDeg - preset.yawDeg) < 0.5 &&
+                        Math.abs(cameraPitchDeg - preset.pitchDeg) < 0.5;
+                      return (
+                        <tr
+                          key={preset.id}
+                          onClick={() => {
+                            setCameraAngleDeg(preset.yawDeg);
+                            setCameraPitchDeg(preset.pitchDeg);
+                          }}
+                          className={`border-b border-slate-800/60 cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-cyan-950/50 text-cyan-200'
+                              : 'text-slate-300 hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <td className="py-1.5 px-2 font-sans font-medium whitespace-nowrap">
+                            {preset.label}
+                          </td>
+                          <td className="py-1.5 px-1.5">{preset.yawDeg}°</td>
+                          <td className="py-1.5 px-1.5">{preset.pitchDeg}°</td>
+                          <td className="py-1.5 px-1.5">{opt.aspectLabel}</td>
+                          <td className="py-1.5 px-1.5">{opt.cotPitch.toFixed(2)}</td>
+                          <td className="py-1.5 px-1.5">{opt.staggerPct}%</td>
+                          <td className="py-1.5 px-2 font-sans text-slate-400">
+                            {opt.occlusionTier} occ · {preset.family}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
