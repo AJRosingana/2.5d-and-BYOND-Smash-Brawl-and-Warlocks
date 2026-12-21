@@ -21,9 +21,9 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#07090E] text-slate-100">
+    <div className="h-dvh flex flex-col overflow-hidden bg-[#07090E] text-slate-100">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="h-[57px] shrink-0 flex items-center justify-between gap-8 px-6 border-b border-slate-800 bg-[#0B0F17]">
+      <header className="h-[57px] shrink-0 flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 border-b border-slate-800 bg-[#0B0F17] overflow-hidden">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
@@ -33,10 +33,10 @@ export default function App() {
           Double R Refractal
         </button>
 
-        {/* Zone 2: Clean Single-Line Navigation Links (5 items) */}
+        {/* Zone 2: Clean Single-Line Navigation Links (5 items, horizontally scrollable on narrow panes) */}
         <nav
           aria-label="Primary"
-          className="flex items-center gap-6 text-sm font-medium"
+          className="flex-1 min-w-0 flex items-center justify-start sm:justify-center gap-4 sm:gap-6 text-sm font-medium overflow-x-auto touch-pan-x overscroll-x-contain no-scrollbar"
         >
           {(
             [
@@ -78,7 +78,7 @@ export default function App() {
       </header>
 
       {/* Main Content Workspace */}
-      <main className="flex-1 min-h-0">
+      <main className="flex-1 min-h-0 overflow-auto overscroll-contain touch-pan-y">
         {activeTab === 'warlock' && <WarlockArenaView />}
         {activeTab === 'engine' && (
           <EngineViewport

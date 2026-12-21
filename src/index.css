@@ -30,6 +30,17 @@
     appearance: none;
     background: transparent;
     cursor: pointer;
+    touch-action: pan-x;
+    min-height: 28px;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 
   input[type="range"].instrument-slider::-webkit-slider-runnable-track {

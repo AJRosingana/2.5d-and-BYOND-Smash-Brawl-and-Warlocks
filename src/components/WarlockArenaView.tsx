@@ -115,6 +115,10 @@ function normalizeAngle(deg: number): number {
 export const WarlockArenaView: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const nkroRef = useRef<ZeroGCNKROInput>(new ZeroGCNKROInput());
+  const pointersRef = useRef<
+    Map<number, { startX: number; startY: number; curX: number; curY: number }>
+  >(new Map());
+  const prevPinchCenterRef = useRef<{ x: number; y: number } | null>(null);
   const stateRef = useRef<WarlockArenaState>(
     createWarlockArenaState('1P_VS_AI', 'citadel_ring', false)
   );
@@ -253,6 +257,79 @@ export const WarlockArenaView: React.FC = () => {
     const p1 = s.fighters[0];
     if (p1 && p1.alive) {
       triggerJump(s, p1);
+    }
+  };
+
+  const clearTouchMoveBits = useCallback(() => {
+    const nkro = nkroRef.current;
+    nkro.setBit(NKRO_BITS.P1_UP, false);
+    nkro.setBit(NKRO_BITS.P1_DOWN, false);
+    nkro.setBit(NKRO_BITS.P1_LEFT, false);
+    nkro.setBit(NKRO_BITS.P1_RIGHT, false);
+  }, []);
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointersRef.current.set(e.pointerId, {
+      startX: e.clientX,
+      startY: e.clientY,
+      curX: e.clientX,
+      curY: e.clientY,
+    });
+    if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values());
+      prevPinchCenterRef.current = {
+        x: (pts[0].curX + pts[1].curX) / 2,
+        y: (pts[0].curY + pts[1].curY) / 2,
+      };
+      clearTouchMoveBits();
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const ptr = pointersRef.current.get(e.pointerId);
+    if (!ptr) return;
+    ptr.curX = e.clientX;
+    ptr.curY = e.clientY;
+
+    const activeCount = pointersRef.current.size;
+    if (activeCount === 1) {
+      // Single-pointer virtual joystick driving P1 NKRO movement bits
+      if (stateRef.current.phase !== 'PLAYING') return;
+      const dx = ptr.curX - ptr.startX;
+      const dy = ptr.curY - ptr.startY;
+      const deadzone = 16;
+      const nkro = nkroRef.current;
+      nkro.setBit(NKRO_BITS.P1_LEFT, dx < -deadzone);
+      nkro.setBit(NKRO_BITS.P1_RIGHT, dx > deadzone);
+      nkro.setBit(NKRO_BITS.P1_UP, dy < -deadzone);
+      nkro.setBit(NKRO_BITS.P1_DOWN, dy > deadzone);
+    } else if (activeCount >= 2) {
+      // Two-pointer drag: smoothly orbit camera yaw (X) and pitch (Y)
+      const pts = Array.from(pointersRef.current.values());
+      const cx = (pts[0].curX + pts[1].curX) / 2;
+      const cy = (pts[0].curY + pts[1].curY) / 2;
+      const prev = prevPinchCenterRef.current;
+      if (prev) {
+        const dx = cx - prev.x;
+        const dy = cy - prev.y;
+        setCameraAngleDeg((deg) => normalizeAngle(deg + dx * 0.45));
+        setCameraPitchDeg((deg) => Math.max(15, Math.min(75, deg - dy * 0.35)));
+      }
+      prevPinchCenterRef.current = { x: cx, y: cy };
+    }
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      prevPinchCenterRef.current = null;
+    }
+    if (pointersRef.current.size === 0) {
+      clearTouchMoveBits();
     }
   };
 
@@ -1034,7 +1111,11 @@ export const WarlockArenaView: React.FC = () => {
         <div className="relative flex-1 min-h-[340px] w-full overflow-hidden">
           <canvas
             ref={canvasRef}
-            className="block w-full h-full touch-none select-none"
+            onPointerDown={handleCanvasPointerDown}
+            onPointerMove={handleCanvasPointerMove}
+            onPointerUp={handleCanvasPointerUp}
+            onPointerCancel={handleCanvasPointerUp}
+            className="block w-full h-full touch-none select-none cursor-grab active:cursor-grabbing"
           />
 
           {/* Title / Setup Overlay */}
