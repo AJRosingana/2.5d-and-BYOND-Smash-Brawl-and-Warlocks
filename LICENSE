@@ -1,0 +1,68 @@
+Copyright (c) 2026 A.J. Rosingana (AJRosingana). All Rights Reserved
+except as expressly granted below.
+
+This repository, including its source code, documentation, assets, schemas,
+datasets, designs, and related materials (collectively, the "Work"), is the
+intellectual property of A.J. Rosingana (AJRosingana). No rights are granted
+except as expressly set out in this LICENSE.
+
+1. Non-Commercial Personal & Evaluation Grant
+
+Subject to the conditions of this LICENSE, A.J. Rosingana grants a limited,
+revocable, non-exclusive, non-transferable permission to view, run, study, and
+experiment with the Work strictly for personal, educational, and non-commercial
+purposes, provided that all copyright notices and attribution to A.J. Rosingana
+(AJRosingana) remain intact.
+
+This grant does not include the right to sublicense, sell, rent, lease, or
+otherwise transfer the Work or any rights in it.
+
+2. Commercial & AI/ML Restrictions
+
+Without a separate signed written commercial license agreement from
+A.J. Rosingana, you may not:
+
+(a) make any direct or indirect commercial use of the Work, including
+    monetization, a SaaS or hosted offering, or commercial derivative
+    products or services; or
+
+(b) scrape, ingest, or otherwise use the code, assets, schemas, or datasets
+    of the Work for AI/ML model training, fine-tuning, or commercial dataset
+    compilation.
+
+Any commercial use, including any use described in section 2(a) or 2(b),
+requires a separate signed written commercial license agreement from
+A.J. Rosingana. TERMS_OF_SERVICE.md may describe A.J. Rosingana's commercial
+licensing philosophy; it does not itself grant commercial rights.
+
+3. No Warranty & Limitation of Liability
+
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NONINFRINGEMENT. IN NO EVENT
+SHALL A.J. ROSINGANA (AJRosingana) BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE,
+ARISING FROM, OUT OF, OR IN CONNECTION WITH THE WORK OR THE USE OR OTHER
+DEALINGS IN THE WORK.
+
+Optical & Audio Safety Notice: The Work includes experimental visuals and
+audio. Use at your own risk. Flashing, high-contrast, stereoscopic, or
+otherwise intense optical effects may cause discomfort, eye strain, or
+photosensitive reactions. Experimental audio, including ultrasonic or
+high-frequency content, may be unpleasant or unsafe at high volume or with
+sensitive hearing equipment. Stop use immediately if you experience
+discomfort.
+
+4. Precedence
+
+This LICENSE governs all legal rights in the Work and supersedes any
+conflicting interpretation of TERMS_OF_SERVICE.md. TERMS_OF_SERVICE.md
+states the author's ethos and terms of interaction; it does not expand,
+replace, or override the grants, restrictions, or reservations in this
+LICENSE.
+
+5. Reservation of Rights
+
+All rights not expressly granted in this LICENSE are reserved by
+A.J. Rosingana (AJRosingana). Any use of the Work outside the scope of
+this LICENSE is unauthorized.

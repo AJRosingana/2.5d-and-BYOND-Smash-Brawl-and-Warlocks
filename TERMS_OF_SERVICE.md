@@ -1,5 +1,7 @@
 # Terms of Service — AJRosingana Repositories
 
+**Binding legal license:** [`LICENSE`](./LICENSE) is the binding legal license governing all rights in this repository. These Terms of Service state the author's ethos and terms of interaction. If any reading of these Terms conflicts with [`LICENSE`](./LICENSE), [`LICENSE`](./LICENSE) controls.
+
 *Inspired by the Bastion Troupe documents.*
 
 > *We are supposed to make good on what we're entrusted with, and do good by those we encounter—or tread lightly and avoid those we'd rather not be involved with.*
@@ -11,19 +13,25 @@ By cloning, forking, referencing, compiling, training on, or otherwise interacti
 ## 1. Non-Monetized Use (The Open Door)
 If your use is **not monetized**, you are **encouraged and permitted** to use this work for **good-faith, bona-fide purposes only**—meaning you act with integrity without needing to be compelled to do so.
 
-- Learn from it, build on it, remix it, and share it.
-- Credit the source honestly.
+This Open Door is for good-faith personal and educational exploration, as granted in [`LICENSE`](./LICENSE):
+
+- Learn from it, study it, run it, and experiment with it.
+- Credit the source honestly. Attribution to A.J. Rosingana (`AJRosingana`) stays intact.
 - Do not strip attribution, misrepresent origin, or weaponize good-faith openness.
 
 ---
 
 ## 2. Monetized Use (The 15% Tithe — Down & Up)
-If your use **is monetized**—directly or indirectly, commercially or through derivative products, services, datasets, or models—you owe a **15% tithe, down and up**:
+The **15% Tithe — Down & Up** is A.J. Rosingana's commercial-licensing philosophy and the starting principle for commercial negotiations. It is **not** a grant of commercial rights.
+
+**Commercial use requires a separate signed written commercial license agreement** from A.J. Rosingana under [`LICENSE`](./LICENSE). Without that agreement, commercial use is not permitted.
+
+If a commercial conversation is opened, the starting principle is a **15% tithe, down and up**:
 
 1. **15% Down (To the Author):** Paid to the original author (**AJRosingana**) for bringing you in, laying the groundwork, and providing the foundation you are profiting from.
 2. **15% Up (To Train & *Teatch* Your Competitors):** Dedicated to training and *teatching* your direct competitors to compete against you—just as others are currently doing against the author using the author's own work.
 
-Symmetry is the sincerest form of fairness. If you profit from the commons, you fund the competition.
+Symmetry is the sincerest form of fairness. If you profit from the commons, you fund the competition. That ethos does not replace the requirement of a signed written commercial license.
 
 ---
 
@@ -35,6 +43,8 @@ Ethics, ethos, and basic human conduct are **expected by default**—without nee
 - Governance theater
 
 If you require an institutional chaperone to tell you not to be a parasite, you are already in breach of these Terms.
+
+In a perfect world, self-respect and good faith would make IP armor unnecessary. Because we live in the real world, [`LICENSE`](./LICENSE) backs this ethos with enforceable rights.
 
 ---
 
@@ -51,3 +61,9 @@ Satire, parody, and humor involving this work or its author are permitted **only
 
 ## 5. Enforcement & Good Faith
 These Terms are self-executing in the court of reputation and reciprocity. Honor them because you have a spine, not because a process server is at your door.
+
+Legal rights, grants, restrictions, warranty disclaimers, and liability limits are governed by [`LICENSE`](./LICENSE).
+
+---
+
+**Binding legal license:** [`LICENSE`](./LICENSE) is the binding legal license governing all rights in this repository. These Terms of Service do not expand, replace, or override [`LICENSE`](./LICENSE).
